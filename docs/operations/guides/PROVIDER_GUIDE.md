@@ -8,14 +8,16 @@ endpoint reachability, inference and tool support are separate checks.
 
 1. Open **Settings → Models & credentials → Models** and choose **Add model**.
    **Models → Connections** in the workspace provides the same controls.
-2. In the native app, choose a service. For a new cloud connection, the next
-   step opens **API keys** before starting a configuration draft. Save the key,
-   then choose **Continue to Models**. The connection form uses that saved key;
-   you do not need to type a credential reference. Ollama skips the key step.
-3. Enter the exact vendor model ID. **Connection settings** holds the endpoint,
-   display name and connection ID; custom compatible endpoints expand it.
-   Save, then deliberately choose **Run inference test** if account and budget
-   use are authorized. Saving alone sends no model request.
+2. In the Windows desktop app, choose your service. For a service with a
+   built-in endpoint, choose **Continue** if this is your first key, or
+   **Enter a new key** to add another. Choose the model ID, paste your key and
+   click **Connect model**. Studio securely stores the key, reconnects the
+   local Runtime and submits the model connection for registration.
+3. Select the registered model from the Chat composer. **Run inference test**
+   is available in Models when you want a separate check. Saving a connection
+   uses no model tokens. For a saved key, a custom endpoint or a running
+   Ollama service, use the connection form. Ollama needs its locally installed
+   model ID and typically no API key.
 
 A second model on the same service gets a separate connection ID automatically.
 Its selected protocol remains explicit. A key from a different service is never
@@ -42,8 +44,10 @@ locked during the admitted restart so a new configuration draft cannot be lost. 
 inspect saved keys and Runtime diagnostics before attempting another operation.
 There is no automatic retry.
 
-After a successful key save, the API keys tab confirms that Runtime reconnected.
-**Continue to Models** opens the connection form with that verified reference.
+When saving a key directly from the **API keys** tab, **Continue to Models**
+opens the connection form with that verified reference. If the quick connection
+needs approval or its registration is uncertain, Studio points to the original
+approval or asks you to check the model list before submitting again.
 **Registered models** lists actual Runtime model identities; **Saved connections**
 lists editable profiles. Saving a key alone does not register a model. Until an
 explicit test returns, a registered model is shown as **Not tested**. A test
@@ -58,7 +62,7 @@ that template’s suggested model ID and clears the previous credential referenc
 changing the interface language keeps the draft.
 
 **中文提示：** 从“设置 → 模型与凭据 → 模型 → 添加模型”开始，选择服务商。
-新密钥先在系统凭据存储中保存，再点“继续配置模型”；表单会带入已保存的引用。
+内置服务端点支持快捷配置。填写模型 ID 和密钥，点“连接模型”。保存后回到对话即可选择已注册的模型。
 本地 Ollama 无需密钥。添加第二个模型会分配独立连接 ID，不覆盖原来的连接。“已注册模型”和“已保存连接”是两份独立名单。模型 ID 应使用
 服务商实际接受的标识，例如 DeepSeek 官方 API 的 `deepseek-flash`。
 保存配置不发起推理；“运行推理测试”是一次明确的模型调用，可能产生费用。

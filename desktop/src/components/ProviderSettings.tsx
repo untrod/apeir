@@ -4,6 +4,7 @@ import { ApiError, api, getRuntimeConfigVersion, governedStudioMutation, testMod
 import { useRuntimeConfigVersion } from "../store";
 import { defaultCredentialEnvironment, defaultModelAssignments, PROVIDER_TEMPLATES } from "./OnboardingWizard";
 import { listNativeProviderCredentials, type NativeCredentialNotice, type NativeCredentialStatus } from "../lib/nativeRuntime";
+import { availableProviderId, registerProviderConnection } from "../lib/providerConnections";
 import "./ProviderSettings.css";
 
 const credentialReference = /^env:[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -111,8 +112,7 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
     referenceTouched.current = false;
     const preset = PROVIDER_TEMPLATES.find(item => item.providerId === id);
     setResult(null);
-    let profileId = id, suffix = 2;
-    while (providers.some(provider => provider.id === profileId)) profileId = `${id}-${suffix++}`;
+    const profileId = availableProviderId(id, providers);
     setAdding(false);
     setTemplateId(id); setDraft({ id: profileId, name: preset?.displayName || "", endpoint: preset?.defaultBaseUrl || "", model: preset ? defaultModelAssignments(id, ["chat"]).chat || "" : "", credential, clearCredential: false });
     setRemoving(""); setError(""); setMessage("");
@@ -128,7 +128,7 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
   const beginAdd = () => {
     if (!providersReady || inFlight.current) return;
     const preferred = preferredCredential?.version === version && PROVIDER_TEMPLATES.some(preset => preset.providerId === preferredCredential.providerId && !preset.unsupportedProtocol) ? preferredCredential.providerId : "deepseek";
-    if (!("__TAURI_INTERNALS__" in window) || !onOpenCredentials || preferredCredential?.version === version) { newDraft(preferredCredential?.version === version ? preferred : "openai"); return; }
+    if (!("__TAURI_INTERNALS__" in window) || !onOpenCredentials || (preferredCredential?.version === version && !preferredCredential.modelConnection)) { newDraft(preferredCredential?.version === version ? preferred : "openai"); return; }
     setAdding(true); setSetupProvider(preferred); setSetupLoading(true); setKeyError(""); setError("");
     const sequence = ++setupReads.current;
     void listNativeProviderCredentials().then(rows => {
@@ -146,6 +146,8 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
     const preferred = savedKeys.find(row => row.environment_name === defaultCredentialEnvironment(setupProvider));
     newDraft(setupProvider, preset.credentialType === "none" ? "" : preferred ? `env:${preferred.environment_name}` : "");
   };
+  const setupTemplate = PROVIDER_TEMPLATES.find(item => item.providerId === setupProvider);
+  const enterKey = setupTemplate?.credentialType === "api_key" && !!setupTemplate.defaultBaseUrl && !setupLoading && !keyError;
   const save = async () => {
     if (!draft) return;
     const originalDraft = draft;
@@ -162,11 +164,14 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
       // Validation does no inference; mutation remains a separately governed request.
       if (!draft.original) {
         const preset = PROVIDER_TEMPLATES.find(item => item.providerId === templateId);
-        const service = ({ anthropic: "claude", openai_compatible: "generic-openai-compatible", dashscope: "generic-openai-compatible", zhipu: "generic-openai-compatible" } as Record<string, string>)[templateId] || templateId;
-        const body = { ...changes, provider_id: draft.id, service, capabilities: preset?.supportedCapabilities || ["chat"] };
-        await governedStudioMutation("/api/v1/providers/validate", body, current);
-        current();
-        await governedStudioMutation("/api/v1/providers", body, current);
+        await registerProviderConnection(templateId, {
+          provider_id: draft.id,
+          name: draft.name.trim(),
+          api_base_url: draft.endpoint.trim(),
+          model: draft.model.trim(),
+          credential_ref: draft.credential,
+          capabilities: preset?.supportedCapabilities || ["chat"],
+        }, current);
       } else {
         await governedStudioMutation(`/api/v1/providers/${encodeURIComponent(draft.id)}`, changes, current, "PATCH");
       }
@@ -226,10 +231,10 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
     {message && <p role="status">{message}</p>}
     {adding && <fieldset className="provider-setup" aria-label={t("Add model", "添加模型")}>
       <legend>{t("Connect a model", "连接模型")}</legend>
-      <ol className="provider-setup-steps"><li aria-current="step">{t("Service", "选择服务")}</li><li>{t("API key", "配置密钥")}</li><li>{t("Model & test", "模型与测试")}</li></ol>
+      <ol className="provider-setup-steps"><li aria-current="step">{t("Service", "选择服务")}</li><li>{t("Model connection", "模型连接")}</li></ol>
       <label>{t("Model service", "模型服务")}<select aria-label={t("Model service", "模型服务")} value={setupProvider} onChange={event => setSetupProvider(event.target.value)}>{PROVIDER_TEMPLATES.map(preset => <option key={preset.providerId} value={preset.providerId} disabled={preset.unsupportedProtocol}>{preset.displayName}{preset.credentialType === "none" ? t(" · Local", " · 本地") : ""}{preset.unsupportedProtocol ? " · UNSUPPORTED" : ""}</option>)}</select></label>
-      <p role="status">{setupLoading ? t("Checking saved keys…", "正在检查已保存的密钥…") : keyError || (PROVIDER_TEMPLATES.find(item => item.providerId === setupProvider)?.credentialType === "none" ? t("Use a running local model service. No API key is needed.", "连接已运行的本地模型服务，无需 API 密钥。") : savedKeys.length ? t("Choose a saved key in the next step. No model request is sent during setup.", "下一步选择已有密钥。配置过程不会调用模型。") : t("First save an API key, then choose the model. Your key stays in the system credential store.", "先保存 API 密钥，再选择模型。密钥由系统凭据存储保管。"))}</p>
-      <div style={rowStyle}><button disabled={setupLoading} style={btnPrimary} onClick={continueSetup}>{t("Continue", "继续")}</button><button style={btnSecondary} onClick={() => { setupReads.current++; setAdding(false); }}>{t("Cancel", "取消")}</button></div>
+      <p role="status">{setupLoading ? t("Checking saved keys…", "正在检查已保存的密钥…") : keyError || (PROVIDER_TEMPLATES.find(item => item.providerId === setupProvider)?.credentialType === "none" ? t("Use a running local model service. No API key is needed.", "连接已运行的本地模型服务，无需 API 密钥。") : savedKeys.length ? t("Choose a saved key in the next step. No model request is sent during setup.", "下一步选择已有密钥。配置过程不会调用模型。") : t("Choose your model and enter its key on the next screen.", "下一步选择模型并填写密钥。"))}</p>
+      <div style={rowStyle}><button disabled={setupLoading} style={btnPrimary} onClick={continueSetup}>{t("Continue", "继续")}</button>{enterKey && savedKeys.length > 0 && <button style={btnSecondary} onClick={() => { setAdding(false); onOpenCredentials?.(setupProvider); }}>{t("Enter a new key", "填写新密钥")}</button>}<button style={btnSecondary} onClick={() => { setupReads.current++; setAdding(false); }}>{t("Cancel", "取消")}</button></div>
     </fieldset>}
     {draft && <form ref={form} aria-label={t(draft.original ? "Edit connection" : "New connection", draft.original ? "编辑连接" : "新建连接")} onSubmit={event => { event.preventDefault(); void save(); }} style={{ display: "grid", gap: space.sm }}>
       {!draft.original && <label>{t("Protocol template", "协议模板")} <select aria-label={t("Protocol template", "协议模板")} value={templateId} disabled={busy} onChange={event => newDraft(event.target.value)} style={input}>
