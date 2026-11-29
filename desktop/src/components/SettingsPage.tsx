@@ -8,12 +8,14 @@ import "./SettingsPage.css";
 const DeveloperPlatform = lazy(() => import("./DeveloperPlatform").then(module => ({ default: module.DeveloperPlatform })));
 
 /** One settings page; hiding it never discards an unfinished form. */
-export function SettingsPage({ onOpenModels, onOpenLayouts, onOpenApprovals, onClose, onDraftChange, hasOtherDrafts, hasProtectedChanges, initialSection = "general", initialModelSection = "models", notice = "", preferredCredential, onCredentialStored, onSectionChange, onCredentialBusyChange }: {
+export function SettingsPage({ onOpenModels, onOpenLayouts, onOpenApprovals, onClose, onDraftChange, hasOtherDrafts, hasProtectedChanges, initialSection = "general", initialModelSection = "models", notice = "", preferredCredential, onCredentialStored, onSectionChange, onCredentialBusyChange, credentialRequest, credentialBusy: pendingCredential = false }: {
   onOpenModels?: () => void; onOpenLayouts?: () => void; onClose?: () => void;
   onDraftChange?: (dirty: boolean) => void; hasOtherDrafts?: () => boolean; hasProtectedChanges?: () => boolean;
   initialSection?: "general" | "models" | "advanced";
   onSectionChange?: (section: "general" | "models" | "advanced", modelSection: "models" | "credentials") => void;
   onCredentialBusyChange?: (busy: boolean) => void;
+  credentialBusy?: boolean;
+  credentialRequest?: { requestId: string; credentialProviderId?: string };
   initialModelSection?: "models" | "credentials"; onOpenApprovals?: () => void;
   preferredCredential?: NativeCredentialNotice | null; onCredentialStored?: (notice: NativeCredentialNotice) => void;
   notice?: string;
@@ -25,13 +27,15 @@ export function SettingsPage({ onOpenModels, onOpenLayouts, onOpenApprovals, onC
   const [modelsVisited, setModelsVisited] = useState(initialSection === "models" && initialModelSection === "models");
   const [credentialsVisited, setCredentialsVisited] = useState(initialSection === "models" && initialModelSection === "credentials");
   const [recentCredential, setRecentCredential] = useState<NativeCredentialNotice | null>(null);
-  const [requestedKeyProvider, setRequestedKeyProvider] = useState("deepseek");
+  const [requestedKeyProvider, setRequestedKeyProvider] = useState(credentialRequest?.credentialProviderId);
+  useEffect(() => { setRequestedKeyProvider(credentialRequest?.credentialProviderId); }, [credentialRequest]);
   const [setupCredential, setSetupCredential] = useState<NativeCredentialNotice | null>(null);
   const [developer, setDeveloper] = useState(() => localStorage.getItem("nous_developer_mode") === "1");
   const [message, setMessage] = useState("");
   const [credentialDraft, setCredentialDraft] = useState(false);
   const [modelDraft, setModelDraft] = useState(false);
-  const [credentialBusy, setCredentialBusy] = useState(false);
+  const [localCredentialBusy, setCredentialBusy] = useState(false);
+  const credentialBusy = pendingCredential || localCredentialBusy;
   const credentialOperation = useCallback((busy: boolean) => { setCredentialBusy(busy); onCredentialBusyChange?.(busy); }, [onCredentialBusyChange]);
   // Keep presentation navigation above a verified local session rotation.
   // It contains no credential values, grants or Runtime identities.
@@ -51,14 +55,18 @@ export function SettingsPage({ onOpenModels, onOpenLayouts, onOpenApprovals, onC
     if (next === modelSection) return;
     if (credentialDraft || modelDraft) { setMessage(t("Save or cancel the current changes before switching model settings.", "请先保存或取消当前修改，再切换模型设置。")); return; }
     setMessage(""); setModelSection(next); onSectionChange?.(section, next);
-    if (next === "models") setModelsVisited(true); else setCredentialsVisited(true);
+    if (next === "models") {
+      setRequestedKeyProvider(undefined);
+      setModelsVisited(true);
+    } else setCredentialsVisited(true);
   };
   const credentialStored = (value: NativeCredentialNotice) => {
     if (value.version !== getRuntimeConfigVersion()) return;
+    if (value.modelConnection) setRequestedKeyProvider(undefined);
     setRecentCredential(value); onCredentialStored?.(value);
   };
   const openCredentials = (providerId?: string) => {
-    if (providerId) setRequestedKeyProvider(providerId);
+    setRequestedKeyProvider(providerId);
     showModelSection("credentials");
   };
   const navigate = (next: typeof section) => {
@@ -109,8 +117,20 @@ export function SettingsPage({ onOpenModels, onOpenLayouts, onOpenApprovals, onC
             {onOpenModels && <button onClick={onOpenModels}>{t("Open Models workspace", "打开模型工作区")}</button>}
           </div>
           <div role="tabpanel" id={`${id}-credentials-settings`} aria-labelledby={`${id}-credentials-tab`} hidden={modelSection !== "credentials"}>
-            {currentCredential && <div className="app-settings-completion" role="status"><span>{currentCredential.operation === "removed" ? t("Key removed. Local Runtime reconnected.", "密钥已移除，本地运行时已重新连接。") : t("Key saved. Local Runtime reconnected.", "密钥已保存，本地运行时已重新连接。")}</span>{currentCredential.operation !== "removed" && <button onClick={() => { setSetupCredential(currentCredential); showModelSection("models"); }}>{t("Continue to Models", "继续配置模型")}</button>}</div>}
-            {credentialsVisited && <CredentialSettings locale={locale} initialProviderId={requestedKeyProvider} onDraftChange={protect} hasOtherDrafts={() => modelDraft || !!hasOtherDrafts?.()} onStored={credentialStored} onBusyChange={credentialOperation} />}</div>
+            {credentialBusy && !localCredentialBusy && <p role="status">{t("Completing your model connection…", "正在完成模型连接…")}</p>}
+            {currentCredential && <div className="app-settings-completion" role="status">
+              <span>{currentCredential.operation === "removed" ? t("Key removed. Local Runtime reconnected.", "密钥已移除，本地运行时已重新连接。")
+                : currentCredential.modelConnection === "saved" ? t("Model added. Select it in Chat.", "模型已添加，可在对话中选择。")
+                : currentCredential.modelConnection === "approval" ? t("Key saved. The connection needs approval.", "密钥已保存，模型连接需要审批。")
+                : currentCredential.modelConnection === "review" ? t("Key saved. Check the Models list before trying to connect again.", "密钥已保存。请先核对模型列表，再决定是否重新连接。")
+                : t("Key saved. Local Runtime reconnected.", "密钥已保存，本地运行时已重新连接。")}</span>
+              {currentCredential.modelConnection === "approval" && onOpenApprovals && <button onClick={onOpenApprovals}>{t("Open original approvals", "查看原始审批")}</button>}
+              {currentCredential.modelConnection
+                ? <button onClick={() => showModelSection("models")}>{t("View models", "查看模型")}</button>
+                : currentCredential.operation !== "removed" && <button onClick={() => { setSetupCredential(currentCredential); showModelSection("models"); }}>{t("Continue to Models", "继续配置模型")}</button>}
+            </div>}
+            {credentialsVisited && (!pendingCredential || localCredentialBusy) && <CredentialSettings locale={locale} initialProviderId={requestedKeyProvider} connectProviderId={requestedKeyProvider} onDraftChange={protect} hasOtherDrafts={() => modelDraft || !!hasOtherDrafts?.()} onStored={credentialStored} onBusyChange={credentialOperation} />}
+          </div>
         </section>
         <section role="tabpanel" id={`${id}-advanced-body`} aria-labelledby={`${id}-advanced`} hidden={section !== "advanced"}>
           <h3>{t("Advanced", "高级")}</h3>

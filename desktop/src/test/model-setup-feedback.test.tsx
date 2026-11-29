@@ -6,9 +6,9 @@ import { SettingsPage } from "../components/SettingsPage";
 import { ThemeProvider } from "../theme";
 import { ToastProvider } from "../components/Toast";
 import { StudioShell } from "../components/studio/StudioShell";
-import { api, fetchModelLab, getConfig, getRuntimeConfigVersion, setConfig } from "../lib/api";
+import { api, fetchModelLab, getConfig, getRuntimeConfigVersion, governedStudioMutation, setConfig } from "../lib/api";
 
-vi.mock("../lib/api", async original => ({ ...await original<typeof import("../lib/api")>(), api: vi.fn(), fetchModelLab: vi.fn() }));
+vi.mock("../lib/api", async original => ({ ...await original<typeof import("../lib/api")>(), api: vi.fn(), fetchModelLab: vi.fn(), governedStudioMutation: vi.fn() }));
 const invoke = vi.fn();
 const model = { model_id: "deepseek/deepseek-chat", provider_id: "deepseek", display_name: "DeepSeek Chat", endpoint_type: "cloud_api", state: "enabled", health: "unknown", capabilities: ["chat"], capability_scores: {} };
 beforeEach(() => {
@@ -19,6 +19,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", Observer);
   Object.defineProperty(window, "ResizeObserver", { configurable: true, value: Observer });
   invoke.mockReset();
+  vi.mocked(governedStudioMutation).mockReset();
   vi.mocked(fetchModelLab).mockResolvedValue({ models: [model], summary: { total: 1, enabled: 1, healthy: 0, recoverable_operations: 0 }, rankings: [], recent_observations: [], costs: [], evidence_status: "awaiting_observations" });
   setConfig({ url: "http://127.0.0.1:9017", token: "fixture.model.setup" });
   Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke } });
@@ -248,7 +249,89 @@ it("starts native model setup with credentials before creating a protected conne
   fireEvent.change(within(setup).getByLabelText("Model service"), { target: { value: "deepseek" } });
   fireEvent.click(within(setup).getByRole("button", { name: "Continue" }));
   await waitFor(() => expect(screen.getByRole("tab", { name: "API keys" })).toHaveAttribute("aria-selected", "true"));
-  expect(screen.getByLabelText("Key Provider")).toHaveValue("deepseek");
+  expect(screen.getByLabelText("Model ID")).toHaveValue("deepseek-flash");
+  expect(screen.getByRole("button", { name: "Connect model" })).toBeEnabled();
   expect(screen.queryByText(/Save or cancel the current changes/)).not.toBeInTheDocument();
   expect(invoke.mock.calls.some(([name]) => name === "store_provider_credential")).toBe(false);
+});
+
+it("connects a chosen model from the secure key form across a verified Runtime restart", async () => {
+  const fakeKey = "fixture-private-guided-key";
+  let finishValidation!: () => void;
+  invoke.mockImplementation(async command => {
+    if (command === "get_runtime_process_status") return { endpoint: "http://127.0.0.1:9017", ready: true, session_available: true };
+    if (command === "list_provider_credentials") return [];
+    if (command === "store_provider_credential") return "fixture.guided-session";
+    throw new Error("Unexpected native request");
+  });
+  vi.mocked(governedStudioMutation).mockImplementation(<T,>(path: string, _body: Record<string, unknown>, check?: () => void) => {
+    check?.();
+    if (path.endsWith("/validate")) return new Promise<T>(resolve => { finishValidation = () => resolve(undefined as T); });
+    return Promise.resolve(undefined as T);
+  });
+  render(<ThemeProvider><ToastProvider><StudioShell /></ToastProvider></ThemeProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /^Settings$/ }));
+  fireEvent.click(screen.getByRole("tab", { name: "Models & credentials" }));
+  const add = await screen.findByRole("button", { name: "Add model" });
+  await waitFor(() => expect(add).toBeEnabled());
+  fireEvent.click(add);
+  const next = await screen.findByRole("button", { name: "Continue" });
+  await waitFor(() => expect(next).toBeEnabled());
+  fireEvent.click(next);
+  const connect = await screen.findByRole("button", { name: "Connect model" });
+  await waitFor(() => expect(connect).toBeEnabled());
+  expect(screen.getByLabelText("Model ID")).toHaveValue("deepseek-flash");
+  fireEvent.change(screen.getByLabelText("Model ID"), { target: { value: "deepseek-pro" } });
+  fireEvent.change(screen.getByLabelText("Provider credential"), { target: { value: fakeKey } });
+  fireEvent.submit(screen.getByRole("form", { name: "API key form" }));
+  await waitFor(() => expect(finishValidation).toBeDefined());
+  expect(getConfig().token).toBe("fixture.guided-session");
+  expect(screen.getByRole("button", { name: "Close settings" })).toBeDisabled();
+  expect(screen.getByText("Completing your model connection…")).toBeVisible();
+  await act(async () => { finishValidation(); });
+  expect(await screen.findByText("Model added. Select it in Chat.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Close settings" })).toBeEnabled();
+  expect(invoke.mock.calls.filter(([name]) => name === "store_provider_credential").map(call => call.slice(0, 2))).toEqual([
+    ["store_provider_credential", { environmentName: "DEEPSEEK_API_KEY", secret: fakeKey }],
+  ]);
+  const changes = vi.mocked(governedStudioMutation).mock.calls;
+  expect(changes.map(([path]) => path)).toEqual(["/api/v1/providers/validate", "/api/v1/providers"]);
+  expect(changes[1][1]).toMatchObject({
+    provider_id: "deepseek", service: "deepseek", api_base_url: "https://api.deepseek.com/v1",
+    model: "deepseek-pro", credential_ref: "env:DEEPSEEK_API_KEY",
+  });
+  expect(JSON.stringify(changes)).not.toContain(fakeKey);
+  expect(JSON.stringify(localStorage)).not.toContain(fakeKey);
+  expect(JSON.stringify(sessionStorage)).not.toContain(fakeKey);
+});
+
+it("retires model setup when the Controller changes after the key has been saved", async () => {
+  let finishValidation!: () => void;
+  invoke.mockImplementation(async command => {
+    if (command === "get_runtime_process_status") return { endpoint: "http://127.0.0.1:9017", ready: true, session_available: true };
+    if (command === "list_provider_credentials") return [];
+    if (command === "store_provider_credential") return "fixture.guided-session";
+    throw new Error("Unexpected native request");
+  });
+  vi.mocked(governedStudioMutation).mockImplementation(<T,>() => new Promise<T>(resolve => { finishValidation = () => resolve(undefined as T); }));
+  render(<ThemeProvider><StudioShell /></ThemeProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /^Settings$/ }));
+  fireEvent.click(screen.getByRole("tab", { name: "Models & credentials" }));
+  const add = await screen.findByRole("button", { name: "Add model" });
+  await waitFor(() => expect(add).toBeEnabled());
+  fireEvent.click(add);
+  const next = await screen.findByRole("button", { name: "Continue" });
+  await waitFor(() => expect(next).toBeEnabled());
+  fireEvent.click(next);
+  const connect = await screen.findByRole("button", { name: "Connect model" });
+  await waitFor(() => expect(connect).toBeEnabled());
+  fireEvent.change(screen.getByLabelText("Provider credential"), { target: { value: "fixture-no-transfer-key" } });
+  fireEvent.submit(screen.getByRole("form", { name: "API key form" }));
+  await waitFor(() => expect(finishValidation).toBeDefined());
+  await act(async () => {
+    setConfig({ url: "https://other-controller.example.test", token: "fixture.other-session" });
+    finishValidation();
+  });
+  expect(vi.mocked(governedStudioMutation).mock.calls.map(([path]) => path)).toEqual(["/api/v1/providers/validate"]);
+  expect(screen.queryByText("Model added. Select it in Chat.")).not.toBeInTheDocument();
 });

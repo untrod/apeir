@@ -1607,6 +1607,56 @@ test("Settings lists saved model connections and preserves them after reload wit
   await info.attach("settings-model-connection-acceptance", { body: JSON.stringify({ scope: "actual model-disabled Runtime HTTP and Chromium; not native credential or live inference qualification", configured_model: "settings-model-demo", saved_profile: true, reload_restored: true, inference_requests: inference.length, kernel_traversed: false }), contentType: "application/json" });
 });
 
+test("Quick model connection stores only the credential reference in the real Runtime", async ({ page }) => {
+  const secret = "fixture-only-quick-model-key";
+  const requests: Array<{ path: string; body: string }> = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST" && path.startsWith("/api/")) {
+      requests.push({ path, body: request.postData() || "" });
+    }
+  });
+  await open(page);
+  await page.getByRole("button", { name: /Add panel/ }).click();
+  await page.getByRole("textbox", { name: "Search panels" }).fill("Models");
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  const models = page.getByRole("region", { name: "Provider settings", exact: true });
+  const addModel = models.getByRole("button", { name: "Add model", exact: true });
+  await expect(addModel).toBeEnabled();
+
+  // Exercise the host contract in Chromium. Windows Credential Manager is
+  // covered separately on the native host.
+  await page.evaluate(({ endpoint, session, fakeKey }) => {
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {
+      invoke: async (command: string, args?: { environmentName?: string; secret?: string }) => {
+        if (command === "get_runtime_process_status") return { endpoint, ready: true, session_available: true };
+        if (command === "list_provider_credentials") return [];
+        if (command === "store_provider_credential" && args?.environmentName === "OPENAI_API_KEY" && args.secret === fakeKey) {
+          return session;
+        }
+        throw new Error("Unexpected native credential fixture call");
+      },
+    } });
+  }, { endpoint: runtimes[0].url, session: token, fakeKey: secret });
+  await addModel.click();
+  await models.getByLabel("Model service", { exact: true }).selectOption("openai");
+  await models.getByRole("button", { name: "Continue", exact: true }).click();
+  const dialog = page.getByRole("region", { name: "Application settings", exact: true });
+  await expect(dialog.getByLabel("Model ID", { exact: true })).toHaveValue("gpt-4o-mini");
+  await dialog.getByLabel("Provider credential", { exact: true }).fill(secret);
+  await dialog.getByRole("button", { name: "Connect model", exact: true }).click();
+  await expect(dialog.getByText("Model added. Select it in Chat.", { exact: true })).toBeVisible();
+  const configuration = await readFile(join(runtimes[0].directory, ".nous", "providers.json"), "utf8");
+  expect(Object.values(JSON.parse(configuration))).toContainEqual(expect.objectContaining({
+    model: "gpt-4o-mini", credential_ref: "env:OPENAI_API_KEY",
+  }));
+  expect(configuration).not.toContain(secret);
+  expect(requests.filter(request => request.path === "/api/v1/providers")).toHaveLength(1);
+  expect(requests.filter(request => /(?:model|provider).*test/.test(request.path))).toHaveLength(0);
+  expect(JSON.stringify(requests)).not.toContain(secret);
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(secret);
+});
+
 // Browser UI + actual HTTP Runtime; native commands below are explicitly host fixtures.
 test("First-use opens the actual workspace once, defers models and respects reduced-motion entry", async ({ page }, info) => {
   const mutations: string[] = [];

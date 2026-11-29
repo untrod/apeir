@@ -53,6 +53,7 @@ export function StudioShell({ onProtectedChange, onExit }: { onProtectedChange?:
     if (section === "models" || section === "credentials") setLastModelSection(section);
   }, []);
   const [credentialNotice, setCredentialNotice] = useState<NativeCredentialNotice | null>(null);
+  const [credentialBusy, setCredentialBusy] = useState(false);
   const credentialStored = useCallback((notice: NativeCredentialNotice) => {
     if (notice.version !== getRuntimeConfigVersion()) return;
     setCredentialNotice(notice);
@@ -78,7 +79,7 @@ export function StudioShell({ onProtectedChange, onExit }: { onProtectedChange?:
       <button onClick={() => { for (const key of drafts.current.keys()) if (!key.startsWith(`${version}:`)) drafts.current.delete(key); protect(activeProtected.current); setChanged(false); }}>{t("Discard previous drafts", "放弃原连接的草稿")}</button></>}
       <button onClick={() => setChanged(false)}>{t("Dismiss", "关闭提示")}</button>
     </div>}
-    <StudioSession onExit={onExit} key={version} epoch={version} remember={remember} onProtectionChange={protect} settingsSection={settingsSection} onSettingsChange={navigateSettings} lastSettingsSection={lastSettingsSection} lastModelSection={lastModelSection} credentialNotice={credentialNotice?.version === version ? credentialNotice : null} onCredentialStored={credentialStored} />
+    <StudioSession onExit={onExit} key={version} epoch={version} remember={remember} onProtectionChange={protect} settingsSection={settingsSection} onSettingsChange={navigateSettings} lastSettingsSection={lastSettingsSection} lastModelSection={lastModelSection} credentialNotice={credentialNotice?.version === version ? credentialNotice : null} credentialBusy={credentialBusy} setCredentialBusy={setCredentialBusy} onCredentialStored={credentialStored} />
   </div>;
 }
 
@@ -86,7 +87,7 @@ function StudioSession(props: React.ComponentProps<typeof StudioWorkspace>) {
   return <StudioSnapshot><StudioWorkspace {...props} /></StudioSnapshot>;
 }
 
-function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settingsSection, onSettingsChange, lastSettingsSection, lastModelSection, credentialNotice, onCredentialStored }: { onExit?: () => void; epoch: number; remember: (key: string, value: WorkbenchDraft[]) => void; onProtectionChange: (value: boolean) => void; settingsSection: SettingsSection | null; lastSettingsSection: SettingsSection; lastModelSection: "models" | "credentials"; onSettingsChange: (section: SettingsSection | null) => void; credentialNotice: NativeCredentialNotice | null; onCredentialStored: (notice: NativeCredentialNotice) => void }) {
+function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settingsSection, onSettingsChange, lastSettingsSection, lastModelSection, credentialNotice, credentialBusy, setCredentialBusy, onCredentialStored }: { onExit?: () => void; epoch: number; remember: (key: string, value: WorkbenchDraft[]) => void; onProtectionChange: (value: boolean) => void; settingsSection: SettingsSection | null; lastSettingsSection: SettingsSection; lastModelSection: "models" | "credentials"; onSettingsChange: (section: SettingsSection | null) => void; credentialNotice: NativeCredentialNotice | null; credentialBusy: boolean; setCredentialBusy: (value: boolean) => void; onCredentialStored: (notice: NativeCredentialNotice) => void }) {
   const { locale } = useTheme();
   const panels = useStudioPanels();
   const initial = useMemo(() => {
@@ -101,7 +102,7 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
   const settings = settingsSection !== null;
   const [settingsVisited, setSettingsVisited] = useState(settings);
   const [settingsDirty, setSettingsDirty] = useState(false);
-  const [credentialBusy, setCredentialBusy] = useState(false);
+  const [credentialRequest, setCredentialRequest] = useState<PanelNavigation>();
   const settingsTrigger = useRef<HTMLElement | null>(null);
   const settingsView = useRef<HTMLDivElement>(null);
   const libraryView = useRef<HTMLDivElement>(null);
@@ -294,6 +295,11 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
     return existing ?? activeStudioTab(model);
   };
   const openWithNavigation = (type: string, request?: PanelNavigation) => {
+    if (type === "credentials") {
+      if (!credentialBusy && !dirty.current.has(SETTINGS_DRAFT)) setCredentialRequest(request);
+      openSettings("credentials");
+      return;
+    }
     const target = reveal(type);
     if (!target || !request) return;
     if (dirty.current.has(target.getId())) {
@@ -404,7 +410,7 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
       {!tabs.length && <section className="studio-workspace-empty" aria-label={t("Empty workspace", "空白工作台")}><StudioIcon name="chat" /><h2>{t("Your workspace", "你的工作台")}</h2><p>{t("Open a panel to get started.", "打开面板，开始工作。")}</p><div><button onClick={() => reveal("chat")}>{t("Start a conversation", "开始对话")}</button><button onClick={() => reveal("editor")}>{t("Open project files", "打开项目文件")}</button><button onClick={() => showUtility("panels")}>{t("Browse panels", "浏览所有面板")}</button></div></section>}
       </div>
       </div>
-      {(settings || settingsVisited) && <div ref={settingsView} className="studio-settings-view" hidden={!settings}><SettingsPage initialSection={lastSettingsSection === "credentials" ? "models" : lastSettingsSection} initialModelSection={lastModelSection} onSectionChange={(section, modelSection) => onSettingsChange(section === "models" ? modelSection : section)} preferredCredential={credentialNotice} onCredentialStored={onCredentialStored} onCredentialBusyChange={setCredentialBusy} onClose={closeSettings} onOpenModels={() => reveal("models")} onOpenApprovals={() => reveal("operations")} onOpenLayouts={() => showUtility("layouts")} onDraftChange={settingsDraft} hasOtherDrafts={otherDrafts} hasProtectedChanges={() => dirty.current.size > 0} /></div>}
+      {(settings || settingsVisited) && <div ref={settingsView} className="studio-settings-view" hidden={!settings}><SettingsPage credentialRequest={credentialRequest} initialSection={lastSettingsSection === "credentials" ? "models" : lastSettingsSection} initialModelSection={lastModelSection} onSectionChange={(section, modelSection) => onSettingsChange(section === "models" ? modelSection : section)} preferredCredential={credentialNotice} onCredentialStored={onCredentialStored} credentialBusy={credentialBusy} onCredentialBusyChange={setCredentialBusy} onClose={closeSettings} onOpenModels={() => reveal("models")} onOpenApprovals={() => reveal("operations")} onOpenLayouts={() => showUtility("layouts")} onDraftChange={settingsDraft} hasOtherDrafts={otherDrafts} hasProtectedChanges={() => dirty.current.size > 0} /></div>}
       <div className="studio-inspector-view" hidden={settings || !selection}><DetailDrawer presentation="docked" view={selection} onClose={() => setSelection(null)} /></div>
       </div>
     </div>
