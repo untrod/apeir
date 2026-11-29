@@ -1617,6 +1617,13 @@ test("Quick model connection stores only the credential reference in the real Ru
     }
   });
   await open(page);
+  await page.getByRole("button", { name: /Add panel/ }).click();
+  await page.getByRole("textbox", { name: "Search panels" }).fill("Models");
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  const models = page.getByRole("region", { name: "Provider settings", exact: true });
+  const addModel = models.getByRole("button", { name: "Add model", exact: true });
+  await expect(addModel).toBeEnabled();
+
   // Exercise the host contract in Chromium. Windows Credential Manager is
   // covered separately on the native host.
   await page.evaluate(({ endpoint, session, fakeKey }) => {
@@ -1631,9 +1638,7 @@ test("Quick model connection stores only the credential reference in the real Ru
       },
     } });
   }, { endpoint: runtimes[0].url, session: token, fakeKey: secret });
-  await revealView(page, "Models");
-  const models = page.getByRole("region", { name: "Provider settings", exact: true });
-  await models.getByRole("button", { name: "Add model", exact: true }).click();
+  await addModel.click();
   await models.getByLabel("Model service", { exact: true }).selectOption("openai");
   await models.getByRole("button", { name: "Continue", exact: true }).click();
   const dialog = page.getByRole("region", { name: "Application settings", exact: true });
