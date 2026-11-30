@@ -86,10 +86,9 @@ Full-mode [ARM64 build43115765924](https://github.com/untrod/apeir/actions/runs/
 produced the [unsigned internal bundle](https://github.com/untrod/apeir/actions/runs/43115765924/artifacts/13901748571) from
 `16308a6b5bb6f1d3049144f413bc8a9b9541561a`. Actual hosted Windows11 ARM64 silent installation and
 installed-sidecar checks passed. Windows10 GUI/lifecycle remains PENDING.
-ARM64 is distributed through this reviewed Actions artifact; the existing
-Release Preflight draft-staging consumer still targets x64. Do not pass ARM64
-files to it or publish them by bypassing its target check. Signing and public
-publication retain their separate approvals.
+Release Preflight can verify an exact ARM64 artifact in read-only mode.
+Unpublished draft staging remains x64-only. Signing and publication require
+separate approvals.
 
 ## 2. Verify source
 
@@ -161,9 +160,10 @@ report, and provenance/attestation where supported, and reproducible build input
 
 ### Prepare an unpublished native preview
 
-The existing **Release Preflight** workflow can verify an exact accepted native
-run/artifact/outer ZIP digest. Run it from protected `main`; its default is
-read-only verification. Set `stage_draft=true` only to stage reviewed unsigned
+The existing **Release Preflight** workflow verifies the exact producer run,
+artifact ID and outer ZIP digest on protected `main`. Select `native_arch=x64`
+or `native_arch=arm64`. The report includes the Setup and Portable SHA-256
+values and binds them to the producer revision. Set `stage_draft=true` only to stage reviewed unsigned x64
 files in an **unpublished prerelease draft**. The staging job alone receives
 `contents: write`; producer/download jobs remain read-only. It rechecks source
 ancestry, actual package checksums, locked PE bytes, full-mode validation and
@@ -171,8 +171,15 @@ original NKI/Work recovery before uploading. Neither mode signs, publishes or
 creates a Git tag. Source is the actual binary producer SHA, not a later docs SHA.
 
 ```bash
-gh workflow run release.yml --ref main -f native_run_id=<reviewed-native-run> -f native_artifact_id=<exact-artifact-id> -f native_zip_sha256=<reviewed-outer-zip-sha256>
+gh workflow run release.yml --ref main -f native_arch=x64 -f native_run_id=<reviewed-native-run> -f native_artifact_id=<exact-artifact-id> -f native_zip_sha256=<reviewed-outer-zip-sha256>
 ```
+
+Add `-f exercise_installer=true` to run NSIS on a disposable Windows runner
+of the selected architecture. This step compares the installed sidecars with
+the verified Portable payload, exercises the original Kernel/Runtime smoke and
+checks that uninstall removes the application executables. The evidence records
+the runner OS, source revision and installer digest. Use a separate Windows 10
+test for the GUI, upgrade and Defender checks.
 
 Append `-f stage_draft=true` for authorized internal draft staging. A failed
 upload leaves an unpublished draft; an identical existing asset is retained only

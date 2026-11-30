@@ -16,14 +16,14 @@
 APEIR Studio 将项目文件、对话和可视化工作流连接起来。修改先看 Diff，操作经过审批，
 执行结果随时可查。界面可以按自己的习惯组合，不必围着固定页面工作。
 
-[**⬇ Windows x64**](https://github.com/untrod/apeir/actions/runs/45505843403/artifacts/14976528487) ·
-[**Windows ARM64**](https://github.com/untrod/apeir/actions/runs/45505847685/artifacts/14977666664) ·
+[**⬇ Windows x64**](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15404149048) ·
+[**Windows ARM64**](https://github.com/untrod/apeir/actions/runs/46464423237/artifacts/15406426349) ·
 [**快速开始**](docs/operations/getting-started/QUICK_START.md) ·
 [**文档**](docs/README.md) · [English](README.md)
 
 Intel/AMD Windows 选 **x64**，Windows on Arm 选 **ARM64**。
-下载包内同时提供安装版和 Portable。当前版本 **0.1.0-rc1** 为未签名开发预览版，
-从 Actions 下载需要登录 GitHub。这是开发预览包，不是稳定发行版。
+**0.1.0-rc1** 提供未签名的安装验收包，包含安装版和 Portable。
+从 Actions 下载需要登录 GitHub。
 
 ![APEIR Studio 中的项目编辑器与可视化工作流](docs/media/studio-workspace-source.png)
 
@@ -53,10 +53,10 @@ Intel/AMD Windows 选 **x64**，Windows on Arm 选 **ARM64**。
 下载并校验 x64 安装程序：
 
 ```powershell
-gh run download 45505843403 --repo untrod/apeir --name windows-x64-native-development-build --dir .\apeir-rc1-x64
+gh run download 46463797071 --repo untrod/apeir --name windows-x64-native-development-build --dir .\apeir-rc1-x64
 if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
 $setup = '.\apeir-rc1-x64\APEIR_0.1.0-rc1_x64-setup.exe'
-$expected = '7cb7697c13df348d15f253cb4aa68e96082ac40817229363321d63a6ee54fcfa'
+$expected = '784de3ecb52854bb0e722a0e3a7210362b933972a4f5b5a09320c025734c7e8d'
 if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 Write-Host 'Verified. Open the installer when ready.'
 ```

@@ -2,138 +2,166 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$RepoRoot,
     [string]$ExpectedVersion = "0.1.0-rc1",
-    [string]$ArtifactName = "windows-arm64-nsis"
+    [string]$ArtifactName = "windows-arm64-nsis",
+    [ValidateSet("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc")]
+    [string]$Target = "aarch64-pc-windows-msvc",
+    [string]$PackageRoot,
+    [string]$EvidencePath
 )
 
 $ErrorActionPreference = "Stop"
-# Silent installation/uninstallation is confined to a disposable hosted runner.
-# Tablet users should follow the normal GUI acceptance guide and back up data.
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw "Automatic installer qualification requires a disposable GitHub-hosted runner."
 }
 $repo = (Resolve-Path -LiteralPath $RepoRoot).Path
-$targetRoot = Join-Path $repo "desktop\src-tauri\target\aarch64-pc-windows-msvc\release"
-$bundleRoot = Join-Path $targetRoot "bundle\nsis"
-$installer = Get-ChildItem -LiteralPath $bundleRoot -Filter "*.exe" |
-    Where-Object { $_.Name -like "*$ExpectedVersion*" } |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
-if (-not $installer) {
-    $installer = Get-ChildItem -LiteralPath $bundleRoot -Filter "*.exe" |
-        Sort-Object LastWriteTime -Descending |
-        Select-Object -First 1
+$isArm = $Target -eq "aarch64-pc-windows-msvc"
+$arch = if ($isArm) { "arm64" } else { "x64" }
+$hostArchitecture = if ($isArm) { "Arm64" } else { "X64" }
+$desktopMachine = if ($isArm) { 0xAA64 } else { 0x8664 }
+if (-not [Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([Runtime.InteropServices.OSPlatform]::Windows) -or
+    [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $hostArchitecture) {
+    throw "Installer qualification requires a native $arch Windows host."
 }
-if (-not $installer) {
-    throw "ARM64 NSIS installer was not generated."
+if ($ExpectedVersion -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?$') {
+    throw "A valid package version is required."
 }
-
-$desktopExe = Join-Path $targetRoot "apeir-control-center.exe"
-if (-not (Test-Path -LiteralPath $desktopExe)) {
-    throw "ARM64 desktop executable was not generated."
+if (-not $PackageRoot) { $PackageRoot = Join-Path $repo "artifacts\windows-$arch" }
+if (-not $EvidencePath) {
+    $EvidencePath = Join-Path $repo "RC3-ARM64-ARTIFACT.json"
 }
-$desktopBytes = [IO.File]::ReadAllBytes($desktopExe)
-$desktopPe = [BitConverter]::ToInt32($desktopBytes, 0x3c)
-$desktopMachine = [BitConverter]::ToUInt16($desktopBytes, $desktopPe + 4)
-if ($desktopMachine -ne 0xAA64) {
-    throw "Desktop executable is not ARM64."
+$package = (Resolve-Path -LiteralPath $PackageRoot).Path
+$manifest = Get-Content -LiteralPath (Join-Path $package "release-manifest.json") -Raw | ConvertFrom-Json
+if ($manifest.target -cne $Target -or $manifest.version -cne $ExpectedVersion -or
+    $manifest.frontend_embedded -ne $true) {
+    throw "Package manifest does not match the intended native target and version."
 }
 
-$frontendIndex = Join-Path $repo "desktop\dist\index.html"
-$bundledSidecar = Join-Path $repo "desktop\src-tauri\binaries\nous-runtime-aarch64-pc-windows-msvc.exe"
-$bundledKernel = Join-Path $repo "desktop\src-tauri\binaries\nousd-aarch64-pc-windows-msvc.exe"
-$bundledWorker = Join-Path $repo "desktop\src-tauri\binaries\nous-provider-worker-aarch64-pc-windows-msvc.exe"
-if (-not (Test-Path -LiteralPath $frontendIndex)) {
-    throw "Frontend production resources are missing."
-}
-if (-not (Test-Path -LiteralPath $bundledSidecar)) {
-    throw "ARM64 Runtime sidecar is missing from the Tauri bundle input."
-}
-if (-not (Test-Path -LiteralPath $bundledKernel) -or -not (Test-Path -LiteralPath $bundledWorker)) {
-    throw "ARM64 kernel sidecars are missing from the Tauri bundle input."
+function Get-CheckedPackageFile {
+    param([string]$RelativePath)
+    $entries = @($manifest.files | Where-Object { $_.name -ceq $RelativePath })
+    if ($entries.Count -ne 1) { throw "Package manifest is missing a unique $RelativePath." }
+    $file = Get-Item -LiteralPath (Join-Path $package $RelativePath)
+    if ($file.Length -ne $entries[0].size_bytes -or
+        (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $entries[0].sha256) {
+        throw "Package digest or size mismatch: $RelativePath."
+    }
+    return $file
 }
 
-$installRoot = Join-Path ([IO.Path]::GetTempPath()) ("nous-rc3-install-" + [guid]::NewGuid().ToString("N"))
+function Get-InstalledExecutable {
+    param([string]$Name)
+    $matches = @(Get-ChildItem -LiteralPath $installRoot -Recurse -File -Filter $Name)
+    if ($matches.Count -ne 1) { throw "Expected one installed $Name in the test directory." }
+    return $matches[0]
+}
+
+$installer = Get-CheckedPackageFile -RelativePath "APEIR_${ExpectedVersion}_$arch-setup.exe"
+# The portable sidecar bytes are checked during admission. Verify they are also
+# the bytes installed by this NSIS package before running the existing smoke.
+$sidecarHashes = @{}
+foreach ($name in @("nous-runtime.exe", "nousd.exe", "nous-provider-worker.exe")) {
+    $portableFile = Get-CheckedPackageFile -RelativePath "APEIR-Portable/$name"
+    $sidecarHashes[$name] = (Get-FileHash -LiteralPath $portableFile.FullName -Algorithm SHA256).Hash
+}
+$installerHash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash
+
+$installRoot = Join-Path ([IO.Path]::GetTempPath()) ("apeir-install-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $installRoot | Out-Null
+$installCompleted = $false
+$installedPaths = @()
+$qualificationFailed = $false
 try {
-    $install = Start-Process -FilePath $installer.FullName -ArgumentList @("/S", "/D=$installRoot") -Wait -PassThru
-    if ($install.ExitCode -ne 0) {
-        throw "NSIS silent installation failed with exit code $($install.ExitCode)."
-    }
+    try {
+        $install = Start-Process -FilePath $installer.FullName -ArgumentList @("/S", "/D=$installRoot") -Wait -PassThru
+        if ($install.ExitCode -ne 0) {
+            throw "NSIS silent installation failed with exit code $($install.ExitCode)."
+        }
+        $installCompleted = $true
 
-    $probeRoot = $installRoot
-    $installedDesktop = Get-ChildItem -LiteralPath $probeRoot -Recurse -Filter "*.exe" |
-        Where-Object { $_.Name -eq "apeir-control-center.exe" } |
-        Sort-Object Length -Descending |
-        Select-Object -First 1
-    $installedSidecar = Get-ChildItem -LiteralPath $probeRoot -Recurse -Filter "*nous-runtime*.exe" |
-        Select-Object -First 1
-    $installedKernel = Get-ChildItem -LiteralPath $probeRoot -Recurse -Filter "nousd*.exe" |
-        Select-Object -First 1
-    $installedWorker = Get-ChildItem -LiteralPath $probeRoot -Recurse -Filter "nous-provider-worker*.exe" |
-        Select-Object -First 1
-    # Never fall back to an unrelated existing per-user installation.
-    if (-not $installedDesktop) {
-        throw "Installed Desktop executable was not found."
-    }
-    if (-not $installedSidecar) {
-        throw "Installed Runtime sidecar was not found."
-    }
-    if (-not $installedKernel -or -not $installedWorker) {
-        throw "Installed kernel sidecars were not found."
-    }
+        $installedDesktop = Get-InstalledExecutable "apeir-control-center.exe"
+        $installedSidecar = Get-InstalledExecutable "nous-runtime.exe"
+        $installedKernel = Get-InstalledExecutable "nousd.exe"
+        $installedWorker = Get-InstalledExecutable "nous-provider-worker.exe"
+        $installedPaths = @($installedDesktop, $installedSidecar, $installedKernel, $installedWorker).FullName
 
-    foreach ($nativeSidecar in @($installedKernel, $installedWorker)) {
-        $bytes = [IO.File]::ReadAllBytes($nativeSidecar.FullName)
-        $peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
-        $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
-        if ($machine -ne 0xAA64) {
-            throw "$($nativeSidecar.Name) is not ARM64."
+        $bytes = [IO.File]::ReadAllBytes($installedDesktop.FullName)
+        if ($bytes.Length -lt 0x40 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+            throw "Installed Desktop is not a PE executable."
+        }
+        $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+        if ($pe -lt 0 -or $pe -gt $bytes.Length - 6 -or
+            [BitConverter]::ToUInt32($bytes, $pe) -ne 0x00004550 -or
+            [BitConverter]::ToUInt16($bytes, $pe + 4) -ne $desktopMachine) {
+            throw "Installed Desktop does not match the expected $arch PE architecture."
+        }
+        foreach ($file in @($installedSidecar, $installedKernel, $installedWorker)) {
+            if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $sidecarHashes[$file.Name]) {
+                throw "$($file.Name) differs from the verified Portable payload."
+            }
+        }
+
+        & (Join-Path $repo "scripts\ci\verify_windows_native_sidecars.ps1") `
+            -SidecarPath $installedSidecar.FullName `
+            -KernelPath $installedKernel.FullName `
+            -ProviderWorkerPath $installedWorker.FullName `
+            -ExpectedVersion $ExpectedVersion `
+            -Target $Target | Out-Null
+    } catch {
+        $qualificationFailed = $true
+        throw
+    } finally {
+        try {
+            $uninstallers = @(
+                if (Test-Path -LiteralPath $installRoot -PathType Container) {
+                    Get-ChildItem -LiteralPath $installRoot -Recurse -File -Filter "uninstall.exe"
+                }
+            )
+            if ($uninstallers.Count -eq 1) {
+                $uninstall = Start-Process -FilePath $uninstallers[0].FullName -ArgumentList "/S" -Wait -PassThru
+                if ($uninstall.ExitCode -ne 0) { throw "NSIS uninstall failed with exit code $($uninstall.ExitCode)." }
+                foreach ($path in $installedPaths) {
+                    if (Test-Path -LiteralPath $path) { throw "Uninstall left an installed application executable." }
+                }
+            } elseif ($installCompleted -or $uninstallers.Count -gt 1) {
+                throw "Expected one uninstaller in the test directory."
+            }
+        } catch {
+            if (-not $qualificationFailed) { throw }
+            Write-Warning "Installer cleanup also failed. $($_.Exception.Message)"
         }
     }
-
-    & (Join-Path $repo "scripts\ci\verify_windows_arm64_sidecar.ps1") `
-        -SidecarPath $installedSidecar.FullName `
-        -KernelPath $installedKernel.FullName `
-        -ProviderWorkerPath $installedWorker.FullName `
-        -ExpectedVersion $ExpectedVersion
-
-    $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash
-    $checksumPath = Join-Path $repo "SHA256SUMS-arm64.txt"
-    "$hash  $($installer.Name)" | Set-Content -LiteralPath $checksumPath -Encoding utf8
-
-    $manifest = [ordered]@{
-        host_os = (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, OSArchitecture)
-        scope = "disposable hosted ARM64 installer and sidecars; not Windows10 tablet GUI qualification"
-        windows10_tablet_acceptance = "NOT_RUN"
-        target = "aarch64-pc-windows-msvc"
-        version = $ExpectedVersion
-        artifact_name = $ArtifactName
-        installer_name = $installer.Name
-        installer_size_bytes = $installer.Length
-        installer_sha256 = $hash
-        desktop_executable = $installedDesktop.Name
-        desktop_pe_machine = "0xAA64"
-        runtime_sidecar = $installedSidecar.Name
-        kernel_sidecar = $installedKernel.Name
-        provider_worker_sidecar = $installedWorker.Name
-        kernel_sidecars_arm64 = $true
-        frontend_resources_built = $true
-        installed_without_repo_runtime = ($probeRoot -notlike "$repo*")
-        installed_sidecar_smoke = $true
-    }
-    $manifestPath = Join-Path $repo "RC3-ARM64-ARTIFACT.json"
-    $manifest | ConvertTo-Json | Set-Content -LiteralPath $manifestPath -Encoding utf8
-    [pscustomobject]$manifest
 } finally {
     if (Test-Path -LiteralPath $installRoot) {
-        $uninstaller = Get-ChildItem -LiteralPath $installRoot -Recurse -Filter "uninstall.exe" -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-        if ($uninstaller) {
-            $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList "/S" -Wait -PassThru
-            if ($uninstall.ExitCode -ne 0) { throw "NSIS uninstall failed with exit code $($uninstall.ExitCode)." }
-        }
-        if (Test-Path -LiteralPath $installRoot) {
-            Remove-Item -LiteralPath $installRoot -Recurse -Force
-        }
+        Remove-Item -LiteralPath $installRoot -Recurse -Force
     }
 }
+
+$evidence = [ordered]@{
+    host_os = (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, OSArchitecture)
+    scope = "disposable hosted $arch NSIS install, installed-sidecar smoke and uninstall"
+    windows10_tablet_acceptance = "NOT_RUN"
+    windows10_installation_acceptance = "NOT_RUN"
+    desktop_gui_acceptance = "NOT_RUN"
+    upgrade_acceptance = "NOT_RUN"
+    defender_acceptance = "NOT_RUN"
+    target = $Target
+    version = $ExpectedVersion
+    distribution_revision = $manifest.runtime_revision
+    artifact_name = $ArtifactName
+    installer_name = $installer.Name
+    installer_size_bytes = $installer.Length
+    installer_sha256 = $installerHash
+    desktop_executable = $installedDesktop.Name
+    desktop_pe_machine = "0x{0:X4}" -f $desktopMachine
+    runtime_sidecar = $installedSidecar.Name
+    kernel_sidecar = $installedKernel.Name
+    provider_worker_sidecar = $installedWorker.Name
+    kernel_sidecars_arm64 = $isArm
+    frontend_resources_built = $true
+    installed_without_repo_runtime = $true
+    installed_sidecar_sha256 = $sidecarHashes
+    installed_sidecar_smoke = $true
+    uninstall_removed_executables = $true
+}
+$evidence | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $EvidencePath -Encoding utf8
+[pscustomobject]$evidence

@@ -468,6 +468,19 @@ def test_draft_staging_refuses_wrong_artifact(field, value):
         stage_native_preview.validate_producer(producer, artifact, 10, 20, "a" * 64)
 
 
+def test_read_only_preflight_requires_the_selected_architecture():
+    producer, artifact = _producer_and_artifact()
+    artifact["name"] = "windows-arm64-native-development-build"
+    assert (
+        stage_native_preview.validate_producer(
+            producer, artifact, 10, 20, "a" * 64, arch="arm64"
+        )
+        == "1" * 40
+    )
+    with pytest.raises(ValueError):
+        stage_native_preview.validate_producer(producer, artifact, 10, 20, "a" * 64)
+
+
 @pytest.mark.parametrize(
     "field,value",
     [
@@ -595,7 +608,16 @@ def test_preflight_uses_real_admission_and_only_stages_an_unpublished_draft(
         + (["--stage-draft"] if stage else []),
     )
     assert stage_native_preview.main() == 0
-    assert json.loads((task / "admission.json").read_text())["status"] == "ok"
+    report = json.loads((task / "admission.json").read_text())
+    assert report["status"] == "ok"
+    assert report["target"] == "x86_64-pc-windows-msvc"
+    assert report["artifact_id"] == 20
+    assert report["producer_run_id"] == 10
+    assert {item["name"] for item in report["packages"]} == {
+        "APEIR_0.1.0-rc1_x64-setup.exe",
+        "APEIR-Portable-0.1.0-rc1-windows-x64.zip",
+    }
+    assert report["installation_acceptance"] == "NOT_RUN"
     assert bool(created) is stage
     assert bool(uploaded) is stage
     if stage:
@@ -614,22 +636,49 @@ def test_release_preflight_retains_manual_main_and_publication_boundary():
     events = workflow.get("on", workflow.get(True))
     assert set(events) == {"workflow_dispatch"}
     assert events["workflow_dispatch"]["inputs"]["stage_draft"]["default"] is False
+    assert (
+        events["workflow_dispatch"]["inputs"]["exercise_installer"]["default"] is False
+    )
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
     staging = workflow["jobs"]["stage-unpublished-draft"]
     assert staging["needs"] == "native-integrity"
     assert "github.ref == 'refs/heads/main'" in staging["if"]
     assert "inputs.stage_draft == true" in staging["if"]
+    assert "inputs.native_arch == 'x64'" in staging["if"]
     assert staging["permissions"] == {"contents": "write", "actions": "read"}
     assert "persist-credentials: false" in path.read_text()
     assert "--draft=false" not in path.read_text()
+    integrity_steps = workflow["jobs"]["native-integrity"]["steps"]
+    admission = next(
+        i for i, step in enumerate(integrity_steps) if "--arch" in step.get("run", "")
+    )
+    installed = next(
+        i
+        for i, step in enumerate(integrity_steps)
+        if "-PackageRoot" in step.get("run", "")
+    )
+    assert admission < installed
+    assert integrity_steps[installed]["if"] == "inputs.exercise_installer == true"
 
 
-def test_preflight_rejects_non_main_before_github_or_disk_changes(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    "ref,extra,error",
+    [
+        ("refs/heads/untrusted", [], "protected-main"),
+        ("refs/heads/main", ["--arch", "arm64", "--stage-draft"], "read-only"),
+    ],
+)
+def test_preflight_rejects_unsupported_scope_before_github_or_disk_changes(
+    tmp_path, monkeypatch, ref, extra, error
 ):
     monkeypatch.setenv("GITHUB_REPOSITORY", "untrod/apeir")
     monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
-    monkeypatch.setenv("GITHUB_REF", "refs/heads/untrusted")
+    monkeypatch.setenv("GITHUB_REF", ref)
+    monkeypatch.setattr(
+        stage_native_preview,
+        "_api",
+        lambda *args: pytest.fail("unexpected GitHub request"),
+    )
     monkeypatch.setattr(
         sys,
         "argv",
@@ -643,9 +692,10 @@ def test_preflight_rejects_non_main_before_github_or_disk_changes(
             "a" * 64,
             "--workdir",
             str(tmp_path / "task"),
-        ],
+        ]
+        + extra,
     )
-    with pytest.raises(ValueError, match="protected-main"):
+    with pytest.raises(ValueError, match=error):
         stage_native_preview.main()
     assert not (tmp_path / "task").exists()
 

@@ -199,13 +199,23 @@ checks do not alter the reviewed Kernel hashes or remove licensing/install gates
 
 ## Current native command-qualified build
 
-The unsigned Windows x64 preview was built from
+The current unsigned Windows x64 package was built from
+`02ff7c327b5332603d4da12de302be31e1e3eac9`. The official launcher completed
+full-mode validation and the Kernel, Worker and Runtime smoke.
+[Download Setup and Portable](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15404149048)
+with GitHub sign-in. The [read-only preflight](https://github.com/untrod/apeir/actions/runs/46474757636)
+verified the exact package. Windows 10 GUI and lifecycle testing is pending.
+See [download metadata](../getting-started/QUICK_START.md#download-metadata) for
+the source revision, checksums and expiry.
+
+### Previous command-qualified producer — 2026-11-25
+
+The previous unsigned Windows x64 package was built from
 `d1832b24504011484476d1ec9d9e6fe851495d24`. The full launcher and actual
 Kernel, Worker and Runtime smoke passed on Windows Server 2025.
 [Download Setup and Portable](https://github.com/untrod/apeir/actions/runs/45505843403/artifacts/14976528487)
-with GitHub sign-in. [Quick Start](../getting-started/QUICK_START.md#download-metadata)
-has the expiry date, checksums and matching Source Preview. Windows 10
-installation, upgrades and uninstallation are pending.
+with GitHub sign-in until 2026-12-08 23:59 UTC. Windows 10 installation,
+upgrades and uninstallation were not exercised.
 
 ### Previous model-setup producer — 2026-11-14
 

@@ -19,6 +19,10 @@ from scripts.ci.verify_kernel_components import admit_artifact
 
 
 REPOSITORY = "untrod/apeir"
+WINDOWS_TARGETS = {
+    "x64": "x86_64-pc-windows-msvc",
+    "arm64": "aarch64-pc-windows-msvc",
+}
 
 
 def _api(path: str, payload: dict[str, Any] | None = None) -> Any:
@@ -46,10 +50,12 @@ def validate_producer(
     run_id: int,
     artifact_id: int,
     digest: str,
+    arch: str = "x64",
 ) -> str:
     revision = producer.get("head_sha", "")
     if (
-        producer.get("id") != run_id
+        arch not in WINDOWS_TARGETS
+        or producer.get("id") != run_id
         or artifact.get("id") != artifact_id
         or producer.get("head_repository", {}).get("full_name") != REPOSITORY
         or producer.get("path") != ".github/workflows/desktop-build.yml"
@@ -59,7 +65,7 @@ def validate_producer(
         or not re.fullmatch(r"[0-9a-f]{40}", revision)
         or artifact.get("workflow_run", {}).get("id") != run_id
         or artifact.get("workflow_run", {}).get("head_sha") != revision
-        or artifact.get("name") != "windows-x64-native-development-build"
+        or artifact.get("name") != f"windows-{arch}-native-development-build"
         or artifact.get("expired") is not False
         or type(artifact.get("size_in_bytes")) is not int
         or not 0 < artifact["size_in_bytes"] <= 256 * 1024 * 1024
@@ -107,6 +113,7 @@ def main() -> int:
     parser.add_argument("--run-id", required=True, type=int)
     parser.add_argument("--artifact-id", required=True, type=int)
     parser.add_argument("--zip-sha256", required=True)
+    parser.add_argument("--arch", choices=WINDOWS_TARGETS, default="x64")
     parser.add_argument("--workdir", required=True, type=Path)
     parser.add_argument("--stage-draft", action="store_true")
     args = parser.parse_args()
@@ -122,10 +129,13 @@ def main() -> int:
         or not re.fullmatch(r"[0-9A-Fa-f]{64}", args.zip_sha256)
     ):
         raise ValueError("exact reviewed run, artifact and SHA-256 are required")
+    if args.stage_draft and args.arch != "x64":
+        raise ValueError("ARM64 preflight is read-only; draft staging requires x64")
+    target = WINDOWS_TARGETS[args.arch]
     producer = _api(f"actions/runs/{args.run_id}")
     artifact = _api(f"actions/artifacts/{args.artifact_id}")
     revision = validate_producer(
-        producer, artifact, args.run_id, args.artifact_id, args.zip_sha256
+        producer, artifact, args.run_id, args.artifact_id, args.zip_sha256, args.arch
     )
     subprocess.run(["git", "merge-base", "--is-ancestor", revision, "HEAD"], check=True)
     # New task directory prevents stale files from contaminating a later attempt.
@@ -152,14 +162,29 @@ def main() -> int:
         Path("runtime-components.lock.json"),
         revision,
         artifact_format="native-build",
+        target=target,
     )
-    (args.workdir / "admission.json").write_text(json.dumps(report, indent=2) + "\n")
+    manifest = json.loads(
+        (package / "release-manifest.json").read_text(encoding="utf-8-sig")
+    )
+    version = manifest["version"]
+    packages = {
+        f"APEIR_{version}_{args.arch}-setup.exe",
+        f"APEIR-Portable-{version}-windows-{args.arch}.zip",
+    }
+    report.update(
+        target=target,
+        version=version,
+        producer_run_id=args.run_id,
+        artifact_id=args.artifact_id,
+        packages=[item for item in manifest["files"] if item["name"] in packages],
+    )
+    (args.workdir / "admission.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
     if not args.stage_draft:
         print("PASS: exact native package verified; no release or tag changed")
         return 0
-    version = json.loads(
-        (package / "release-manifest.json").read_text(encoding="utf-8-sig")
-    )["version"]
     tag = f"v{version}-windows-preview.{revision[:12]}"
     drafts = [
         item for item in _api("releases?per_page=100") if item.get("tag_name") == tag

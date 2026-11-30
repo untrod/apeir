@@ -4,6 +4,8 @@ Target: **APEIR Distribution 0.1.0-rc1**
 
 A checked item must be supported by output produced from the exact source and
 artifacts being released. Earlier development reports are not release evidence.
+For the current candidate, start with the [download metadata](../operations/getting-started/QUICK_START.md#download-metadata).
+Older installed-host results remain in [Engineering Review](ENGINEERING_REVIEW.md).
 
 ## Source baseline
 
@@ -24,15 +26,17 @@ artifacts being released. Earlier development reports are not release evidence.
 ## Desktop and capabilities
 
 - [x] Native `APEIR.exe` build completes from a clean source candidate.
-- [x] Start, crash, port-conflict, shutdown, and orphan-process tests pass.
-- [x] File, process, document, network, model, MCP/Skill, denial, timeout,
+- [ ] Start, crash, port-conflict, shutdown, and orphan-process tests pass
+  with the current installed Studio on Windows 10.
+- [ ] File, process, document, network, model, MCP/Skill, denial, timeout,
   cancellation, receipt, and audit cases pass on Windows 10 x64.
 
 ## Packaging and supply chain
 
 - [x] NSIS installer and portable ZIP are built and smoke-tested.
-- [x] Install, upgrade, launch, uninstall, and cleanup tests pass.
-- [x] Secret scan, license review, SBOM, and checksums pass.
+- [ ] Install, upgrade, launch, uninstall, and cleanup tests pass on Windows 10.
+- [ ] Final release asset and dependency-license review, complete SBOM and
+  provenance review, secret scan, and checksums are recorded.
 - [ ] Windows Defender scan passes on a host where Defender is enabled.
 - [ ] Release binaries and provenance are signed by the maintainer.
 
