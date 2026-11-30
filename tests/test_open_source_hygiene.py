@@ -25,6 +25,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Helpers
 
+
 def _read_file(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
@@ -60,13 +61,40 @@ def _git_tracked_files(root: Path) -> list[Path]:
 def _collect_text_files(root: Path, files: list[Path] | None = None) -> list[Path]:
     """Filter tracked files to text files, excluding binary extensions."""
     SKIP_EXT = {
-        ".pyc", ".pyo", ".pyd", ".so", ".dll", ".exe", ".bin",
-        ".png", ".jpg", ".jpeg", ".gif", ".ico", ".svg",
-        ".wav", ".mp3", ".mp4", ".avi", ".mov",
-        ".zip", ".tar", ".gz", ".bz2", ".7z",
-        ".db", ".sqlite", ".sqlite3",
-        ".pdf", ".doc", ".docx", ".xls", ".xlsx",
-        ".apk", ".aab", ".lock",
+        ".pyc",
+        ".pyo",
+        ".pyd",
+        ".so",
+        ".dll",
+        ".exe",
+        ".bin",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".ico",
+        ".svg",
+        ".wav",
+        ".mp3",
+        ".mp4",
+        ".avi",
+        ".mov",
+        ".zip",
+        ".tar",
+        ".gz",
+        ".bz2",
+        ".7z",
+        ".db",
+        ".sqlite",
+        ".sqlite3",
+        ".pdf",
+        ".doc",
+        ".docx",
+        ".xls",
+        ".xlsx",
+        ".apk",
+        ".aab",
+        ".lock",
     }
     source = files if files is not None else _git_tracked_files(root)
     return [f for f in source if f.suffix.lower() not in SKIP_EXT]
@@ -117,12 +145,12 @@ def test_no_tracked_files_contain_known_personal_paths():
 # Test 2: No high-risk secret patterns
 
 HIGH_RISK_SECRETS = [
-    (r'sk-[a-zA-Z0-9]{20,}', "OpenAI/Anthropic-style API key"),
-    (r'ghp_[a-zA-Z0-9]{36}', "GitHub personal access token (classic)"),
-    (r'github_pat_[a-zA-Z0-9_]{20,}', "GitHub personal access token (fine-grained)"),
-    (r'AKIA[0-9A-Z]{16}', "AWS access key ID"),
-    (r'AIza[0-9A-Za-z\-_]{35}', "GCP API key"),
-    (r'-----BEGIN (?:RSA|OPENSSH|EC|DSA) PRIVATE KEY-----', "Private key PEM"),
+    (r"sk-[a-zA-Z0-9]{20,}", "OpenAI/Anthropic-style API key"),
+    (r"ghp_[a-zA-Z0-9]{36}", "GitHub personal access token (classic)"),
+    (r"github_pat_[a-zA-Z0-9_]{20,}", "GitHub personal access token (fine-grained)"),
+    (r"AKIA[0-9A-Z]{16}", "AWS access key ID"),
+    (r"AIza[0-9A-Za-z\-_]{35}", "GCP API key"),
+    (r"-----BEGIN (?:RSA|OPENSSH|EC|DSA) PRIVATE KEY-----", "Private key PEM"),
 ]
 
 
@@ -135,10 +163,14 @@ def test_no_tracked_files_contain_high_risk_secret_patterns():
     for fpath in files:
         rel = str(fpath.relative_to(REPO_ROOT))
         # Allowlist: this test file, security scanner, and review docs
-        if any(name in rel for name in [
-            "test_open_source_hygiene", "security_scan.py",
-            "P3_OPEN_SOURCE_CLEAN_PASS",
-        ]):
+        if any(
+            name in rel
+            for name in [
+                "test_open_source_hygiene",
+                "security_scan.py",
+                "P3_OPEN_SOURCE_CLEAN_PASS",
+            ]
+        ):
             continue
 
         try:
@@ -151,13 +183,13 @@ def test_no_tracked_files_contain_high_risk_secret_patterns():
             for match in matches:
                 findings.append(f"{rel}: {label} — {match[:40]}...")
 
-    assert not findings, (
-        f"Found {len(findings)} potential secret(s):\n"
-        + "\n".join(findings[:20])
+    assert not findings, f"Found {len(findings)} potential secret(s):\n" + "\n".join(
+        findings[:20]
     )
 
 
 # Test 2b: Ignored / untracked files do NOT cause failures
+
 
 def test_untracked_temp_files_do_not_cause_hygiene_failures(tmp_path):
     """Prove that secrets in ignored/untracked files are never scanned.
@@ -169,8 +201,7 @@ def test_untracked_temp_files_do_not_cause_hygiene_failures(tmp_path):
     # Write a file that would fail if it were tracked
     dirty = tmp_path / "my-leak.txt"
     dirty.write_text(
-        "sk-thisisafakekeythatwouldfailifscanned\n"
-        "F:/Agent_play/some/path\n",
+        "sk-thisisafakekeythatwouldfailifscanned\nF:/Agent_play/some/path\n",
         encoding="utf-8",
     )
 
@@ -205,6 +236,7 @@ def test_untracked_temp_files_do_not_cause_hygiene_failures(tmp_path):
 
 # Test 2c: Tracked files with personal paths STILL fail
 
+
 def test_tracked_file_with_personal_path_is_detected():
     """Sanity-check: the scan logic DOES flag a tracked file correctly.
 
@@ -235,26 +267,30 @@ def test_tracked_file_with_personal_path_is_detected():
 
     # The README should NOT contain personal paths. If it does, the
     # detection correctly flags it (this is the "still fails" property).
-    assert not findings, (
-        f"README.md unexpectedly contains personal paths: {findings}"
-    )
+    assert not findings, f"README.md unexpectedly contains personal paths: {findings}"
 
 
 # Test 3: Config templates use safe placeholders
 
+
 def test_example_configuration_contains_no_real_credentials():
     """Verify .env.example and similar templates use placeholders."""
-    template_files = list(REPO_ROOT.glob(".env.example")) + \
-                     list(REPO_ROOT.glob("**/.env.example")) + \
-                     list(REPO_ROOT.glob("*.example.toml")) + \
-                     list(REPO_ROOT.glob("*.example.yaml")) + \
-                     list(REPO_ROOT.glob("*.example.yml"))
+    template_files = (
+        list(REPO_ROOT.glob(".env.example"))
+        + list(REPO_ROOT.glob("**/.env.example"))
+        + list(REPO_ROOT.glob("*.example.toml"))
+        + list(REPO_ROOT.glob("*.example.yaml"))
+        + list(REPO_ROOT.glob("*.example.yml"))
+    )
 
     if not template_files:
         pytest.skip("No configuration template files found")
 
     real_url_patterns = [
-        (r'https?://api\.(?!example\.com)[a-zA-Z0-9.-]+\.(?:com|cn|io|org|net)/', "Real API URL"),
+        (
+            r"https?://api\.(?!example\.com)[a-zA-Z0-9.-]+\.(?:com|cn|io|org|net)/",
+            "Real API URL",
+        ),
     ]
 
     findings: list[str] = []
@@ -273,11 +309,13 @@ def test_example_configuration_contains_no_real_credentials():
 
 # Test 4: Source doesn't require pre-existing .nous state
 
+
 def test_source_does_not_require_existing_nous_runtime_state():
     """Ensure no source file reads from a hardcoded .nous/ path directly."""
     tracked = _git_tracked_files(REPO_ROOT)
     source_files = [
-        f for f in tracked
+        f
+        for f in tracked
         if f.suffix == ".py" and "nous_runtime" in str(f.relative_to(REPO_ROOT))
     ]
 
@@ -293,11 +331,14 @@ def test_source_does_not_require_existing_nous_runtime_state():
                 if re.search(r'["\']\.nous/', stripped):
                     hardcoded_nous_refs.append(f"{rel}:{lineno}: {stripped[:120]}")
 
-    critical_refs = [r for r in hardcoded_nous_refs
-                     if "mkdir" not in r.lower()
-                     and "create" not in r.lower()
-                     and "init" not in r.lower()
-                     and "ensure" not in r.lower()]
+    critical_refs = [
+        r
+        for r in hardcoded_nous_refs
+        if "mkdir" not in r.lower()
+        and "create" not in r.lower()
+        and "init" not in r.lower()
+        and "ensure" not in r.lower()
+    ]
 
     assert len(critical_refs) <= 10, (
         f"Found {len(critical_refs)} hardcoded .nous/ references that may "
@@ -306,6 +347,7 @@ def test_source_does_not_require_existing_nous_runtime_state():
 
 
 # Test 5: Public imports are available
+
 
 def test_public_runtime_imports():
     """Verify key public API imports work without errors."""
@@ -334,6 +376,7 @@ def test_public_inspector_imports():
         snapshot,
     )
     import nous_runtime.inspector as insp
+
     assert hasattr(insp, "__all__")
     assert "InspectorSnapshot" in insp.__all__
     assert "RuntimeSnapshot" in insp.__all__
@@ -353,6 +396,7 @@ def test_public_capability_imports():
 
 
 # Test 6: Gitignore covers critical patterns
+
 
 def test_gitignore_covers_runtime_state():
     """Verify .gitignore covers .nous/ and common pollution patterns."""
@@ -387,6 +431,7 @@ def test_gitignore_covers_runtime_state():
 
 # Test 7: pyproject.toml has valid classifiers
 
+
 def test_pyproject_has_open_source_metadata():
     """Verify pyproject.toml contains basic open-source metadata."""
     pyproject = REPO_ROOT / "pyproject.toml"
@@ -395,13 +440,17 @@ def test_pyproject_has_open_source_metadata():
     content = _read_file(pyproject)
 
     assert "license" in content.lower(), "pyproject.toml missing license field"
-    assert "Apache" in content or "MIT" in content, "pyproject.toml should specify an OSI license"
+    assert "Apache" in content or "MIT" in content, (
+        "pyproject.toml should specify an OSI license"
+    )
 
-    assert "Programming Language :: Python :: 3" in content, \
+    assert "Programming Language :: Python :: 3" in content, (
         "pyproject.toml should have Python classifiers"
+    )
 
 
 # Test 8: No learning-only / single-user branding
+
 
 def test_readme_maintains_runtime_neutrality():
     """Verify README does not contain personal/study-only branding."""
@@ -420,7 +469,9 @@ def test_readme_maintains_runtime_neutrality():
     ]
 
     for phrase in prohibited:
-        assert phrase not in content, f"README.md contains prohibited phrase: '{phrase}'"
+        assert phrase not in content, (
+            f"README.md contains prohibited phrase: '{phrase}'"
+        )
 
     expected = [
         "open",
@@ -450,28 +501,68 @@ def test_readme_zh_maintains_runtime_neutrality():
     ]
 
     for phrase in prohibited:
-        assert phrase not in content, f"README.zh-CN.md contains prohibited phrase: '{phrase}'"
+        assert phrase not in content, (
+            f"README.zh-CN.md contains prohibited phrase: '{phrase}'"
+        )
 
-    assert "我们不是什么" in content or "不是" in content, \
-        "README.zh-CN.md should contain a 'What we are NOT' section"
+    # Mirror the English README's product positioning in Chinese.
+    for phrase in ("开源", "本地优先", "APEIR Runtime"):
+        assert phrase in content, f"README.zh-CN.md should mention '{phrase}'"
 
 
 # Test 9: No AI-tool attribution patterns in code or docs
 
 AI_ATTRIBUTION_PATTERNS = [
     # Direct AI authorship claims
-    (re.compile(r"(?i)generated\s+by\s+(Claude|Codex|ChatGPT|GPT|OpenAI|AI)"), "AI generation attribution"),
-    (re.compile(r"(?i)(written|implemented|created|built)\s+by\s+(Claude|Codex)"), "AI authorship claim"),
-    (re.compile(r"(?i)(uploaded|pushed|committed)\s+by\s+(Codex|Claude)"), "AI commit attribution"),
-    (re.compile(r"(?i)(Claude|Codex)\s+(completed|finished|generated|produced|delivered)"), "AI completion claim"),
-    (re.compile(r"(?i)AI-generated\s+(code|implementation|solution|fix|feature)"), "AI-generated label"),
-    (re.compile(r"(?i)auto-generated\s+by\s+(AI|Claude|Codex|agent)"), "Auto-generation attribution"),
-    (re.compile(r"(?i)co-authored-by\s*:\s*(Claude|Codex|ChatGPT|AI)"), "AI co-author trailer"),
-    (re.compile(r"(?i)as\s+an\s+(AI|language\s+model|LLM)\s*(,|\s+I)"), "AI self-reference"),
+    (
+        re.compile(r"(?i)generated\s+by\s+(Claude|Codex|ChatGPT|GPT|OpenAI|AI)"),
+        "AI generation attribution",
+    ),
+    (
+        re.compile(r"(?i)(written|implemented|created|built)\s+by\s+(Claude|Codex)"),
+        "AI authorship claim",
+    ),
+    (
+        re.compile(r"(?i)(uploaded|pushed|committed)\s+by\s+(Codex|Claude)"),
+        "AI commit attribution",
+    ),
+    (
+        re.compile(
+            r"(?i)(Claude|Codex)\s+(completed|finished|generated|produced|delivered)"
+        ),
+        "AI completion claim",
+    ),
+    (
+        re.compile(r"(?i)AI-generated\s+(code|implementation|solution|fix|feature)"),
+        "AI-generated label",
+    ),
+    (
+        re.compile(r"(?i)auto-generated\s+by\s+(AI|Claude|Codex|agent)"),
+        "Auto-generation attribution",
+    ),
+    (
+        re.compile(r"(?i)co-authored-by\s*:\s*(Claude|Codex|ChatGPT|AI)"),
+        "AI co-author trailer",
+    ),
+    (
+        re.compile(r"(?i)as\s+an\s+(AI|language\s+model|LLM)\s*(,|\s+I)"),
+        "AI self-reference",
+    ),
     (re.compile(r"(?i)TODO\s+from\s+(Claude|Codex)"), "AI-sourced TODO"),
-    (re.compile(r"(?i)(Claude|Codex|ChatGPT)\s+suggested"), "AI suggestion attribution"),
-    (re.compile(r"(?i)(Claude\s+Code|Codex)\s+(task|upload|deployment|review|audit|pass)"), "AI process reference"),
-    (re.compile(r"(?i)The\s+user\s+asked\s+(me|us|Claude|Codex)\s+to"), "Conversational trace"),
+    (
+        re.compile(r"(?i)(Claude|Codex|ChatGPT)\s+suggested"),
+        "AI suggestion attribution",
+    ),
+    (
+        re.compile(
+            r"(?i)(Claude\s+Code|Codex)\s+(task|upload|deployment|review|audit|pass)"
+        ),
+        "AI process reference",
+    ),
+    (
+        re.compile(r"(?i)The\s+user\s+asked\s+(me|us|Claude|Codex)\s+to"),
+        "Conversational trace",
+    ),
 ]
 
 # Legitimate product/API patterns that should NOT be flagged
@@ -510,13 +601,16 @@ def test_no_ai_attribution_in_tracked_files():
     for fpath in files:
         rel = str(fpath.relative_to(REPO_ROOT))
         # Skip this test file, the identity audit script itself, and the audit reports
-        if any(name in rel for name in [
-            "test_open_source_hygiene",
-            "repository_identity_audit",
-            "REPOSITORY_IDENTITY_AUDIT",
-            "BRANCH_CLEANUP_PLAN",
-            "PUBLIC_RELEASE_CHECKLIST",
-        ]):
+        if any(
+            name in rel
+            for name in [
+                "test_open_source_hygiene",
+                "repository_identity_audit",
+                "REPOSITORY_IDENTITY_AUDIT",
+                "BRANCH_CLEANUP_PLAN",
+                "PUBLIC_RELEASE_CHECKLIST",
+            ]
+        ):
             continue
 
         try:
@@ -533,7 +627,9 @@ def test_no_ai_attribution_in_tracked_files():
                     # Skip if this match overlaps with an allowed product reference
                     if match_set & allowed_spans:
                         continue
-                    findings.append(f"{rel}:{lineno}: [{desc}] {m.group().strip()[:120]}")
+                    findings.append(
+                        f"{rel}:{lineno}: [{desc}] {m.group().strip()[:120]}"
+                    )
 
     assert not findings, (
         f"Found {len(findings)} AI attribution pattern(s) in tracked files:\n"
@@ -543,11 +639,13 @@ def test_no_ai_attribution_in_tracked_files():
 
 # Test 10: No remaining datetime.utcnow()
 
+
 def test_no_datetime_utcnow_in_nous_runtime():
     """Verify nous_runtime has no deprecated datetime.utcnow() calls."""
     tracked = _git_tracked_files(REPO_ROOT)
     source_files = [
-        f for f in tracked
+        f
+        for f in tracked
         if f.suffix == ".py" and "nous_runtime" in str(f.relative_to(REPO_ROOT))
     ]
 

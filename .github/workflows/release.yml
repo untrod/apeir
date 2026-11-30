@@ -7,15 +7,24 @@ on:
         required: true
         type: string
       native_artifact_id:
-        description: 'Exact reviewed Windows x64 full native artifact ID'
+        description: 'Exact reviewed Windows full native artifact ID'
         required: true
         type: string
+      native_arch:
+        description: 'Architecture of the reviewed Windows package'
+        type: choice
+        default: x64
+        options: [x64, arm64]
       native_zip_sha256:
         description: 'Independently reviewed outer artifact ZIP SHA-256'
         required: true
         type: string
       stage_draft:
-        description: 'Stage verified unsigned assets in an unpublished draft only; never publish, sign or create a tag'
+        description: 'Stage verified x64 assets in an unpublished draft only'
+        type: boolean
+        default: false
+      exercise_installer:
+        description: 'Exercise the verified NSIS installer on a disposable hosted Windows runner'
         type: boolean
         default: false
 permissions:
@@ -28,7 +37,7 @@ jobs:
   native-integrity:
     name: Native integrity (release blocking)
     if: github.repository == 'untrod/apeir' && github.ref == 'refs/heads/main'
-    runs-on: windows-latest
+    runs-on: ${{ inputs.exercise_installer && inputs.native_arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,7 +45,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ inputs.exercise_installer && inputs.native_arch == 'arm64' && '3.13.17' || '3.12' }}
+          architecture: ${{ inputs.exercise_installer && inputs.native_arch == 'arm64' && 'arm64' || 'x64' }}
       - name: Verify candidate versions
         run: python scripts/ci/verify_release_versions.py
       - name: Verify exact accepted native artifact, original reports and locked PE bytes
@@ -45,7 +55,27 @@ jobs:
           NATIVE_RUN_ID: ${{ inputs.native_run_id }}
           NATIVE_ARTIFACT_ID: ${{ inputs.native_artifact_id }}
           NATIVE_ZIP_SHA256: ${{ inputs.native_zip_sha256 }}
-        run: python -m scripts.ci.stage_native_preview --run-id "$env:NATIVE_RUN_ID" --artifact-id "$env:NATIVE_ARTIFACT_ID" --zip-sha256 "$env:NATIVE_ZIP_SHA256" --workdir "$env:RUNNER_TEMP/native-preflight"
+          NATIVE_ARCH: ${{ inputs.native_arch }}
+          STAGE_DRAFT: ${{ inputs.stage_draft }}
+        shell: pwsh
+        run: |
+          if ($env:STAGE_DRAFT -eq 'true' -and $env:NATIVE_ARCH -ne 'x64') {
+            throw "ARM64 preflight is read-only; draft staging requires x64."
+          }
+          python -m scripts.ci.stage_native_preview --run-id "$env:NATIVE_RUN_ID" --artifact-id "$env:NATIVE_ARTIFACT_ID" --zip-sha256 "$env:NATIVE_ZIP_SHA256" --arch "$env:NATIVE_ARCH" --workdir "$env:RUNNER_TEMP/native-preflight"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run NSIS install, installed-sidecar smoke and uninstall
+        if: inputs.exercise_installer == true
+        timeout-minutes: 10
+        env:
+          NATIVE_ARCH: ${{ inputs.native_arch }}
+        shell: pwsh
+        run: |
+          python -m pip install .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $root = Join-Path $env:RUNNER_TEMP "native-preflight"
+          $admission = Get-Content -LiteralPath (Join-Path $root "admission.json") -Raw | ConvertFrom-Json
+          ./scripts/ci/verify_windows_arm64_bundle.ps1 -RepoRoot . -ExpectedVersion $admission.version -Target $admission.target -ArtifactName "windows-$env:NATIVE_ARCH-native-development-build" -PackageRoot (Join-Path $root "package") -EvidencePath (Join-Path $root "installed-smoke.json")
       - name: Require subsequent maintainer qualification
         shell: pwsh
         run: |
@@ -54,12 +84,14 @@ jobs:
         if: always()
         with:
           name: native-release-preflight-evidence
-          path: ${{ runner.temp }}/native-preflight/admission.json
+          path: |
+            ${{ runner.temp }}/native-preflight/admission.json
+            ${{ runner.temp }}/native-preflight/installed-smoke.json
           if-no-files-found: warn
   stage-unpublished-draft:
     name: Stage unpublished native preview (not release qualification)
     needs: native-integrity
-    if: github.repository == 'untrod/apeir' && github.ref == 'refs/heads/main' && inputs.stage_draft == true
+    if: github.repository == 'untrod/apeir' && github.ref == 'refs/heads/main' && inputs.native_arch == 'x64' && inputs.stage_draft == true
     runs-on: ubuntu-22.04
     permissions:
       contents: write

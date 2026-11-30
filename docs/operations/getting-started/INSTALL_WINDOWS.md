@@ -1,7 +1,7 @@
 # Install APEIR on Windows
 
-[**Download x64**](https://github.com/untrod/apeir/actions/runs/45505843403/artifacts/14976528487) ·
-[**Download ARM64**](https://github.com/untrod/apeir/actions/runs/45505847685/artifacts/14977666664) ·
+[**Download x64**](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15404149048) ·
+[**Download ARM64**](https://github.com/untrod/apeir/actions/runs/46464423237/artifacts/15406426349) ·
 [Version and checksums](QUICK_START.md#download-metadata)
 
 Each bundle contains Setup and Portable. You do not need to install Python,
@@ -18,7 +18,7 @@ Node.js or Rust to use either one.
 
 <a name="known-limitations"></a>
 
-Version **0.1.0-rc1** is an unsigned Developer Preview. GitHub sign-in is required
+The **0.1.0-rc1** packages are unsigned builds for installation testing. GitHub sign-in is required
 for these Actions downloads. See [expiry dates by architecture](QUICK_START.md#download-metadata).
 Windows 10 install, upgrade and uninstall testing is pending on physical hardware.
 If Windows blocks the application, keep the exact message for troubleshooting;
@@ -64,8 +64,8 @@ in PowerShell. Set `$apeirArch` to `arm64` for Windows on Arm:
 ```powershell
 $apeirArch = 'x64' # or 'arm64'
 $apeirPackages = @{
-    x64 = @{ Run = '45505843403'; Setup = '7cb7697c13df348d15f253cb4aa68e96082ac40817229363321d63a6ee54fcfa'; Portable = 'cb3f43d2f4181bb76820c3d47df874ded262945ca73cc176c627d7869f2a80b0' }
-    arm64 = @{ Run = '45505847685'; Setup = 'b7194ae5c0d710942cdd668bf86648a01e1d04ca97d8d617a1f8762434bd4f54'; Portable = 'ed1aab1a3093ebc7a6038bfaa07b2a7f0f4615b3566f038103b122ff1e632dc2' }
+    x64 = @{ Run = '46463797071'; Setup = '784de3ecb52854bb0e722a0e3a7210362b933972a4f5b5a09320c025734c7e8d'; Portable = '8dde8ea97cbb3e05441728f27d5b9e2c4a236b1b3635a6d1163fc5fa26a428cd' }
+    arm64 = @{ Run = '46464423237'; Setup = '680b876820150694655131c1b6e833fe83ff13ef0076545e71b28180011681de'; Portable = '3ff53f5f30859947ad4ff438f089885fbf2be1e3a6d21841bf063951fca93000' }
 }
 if (!$apeirPackages.ContainsKey($apeirArch)) { throw 'Choose x64 or arm64' }
 $apeirPackage = $apeirPackages[$apeirArch]

@@ -5,14 +5,14 @@
 Use the native **ARM64** build for Windows on Arm. The application includes its
 Runtime, Kernel and Worker; Python, Node.js and Rust are not required to open it.
 
-[**Download ARM64 Setup + Portable**](https://github.com/untrod/apeir/actions/runs/45505847685/artifacts/14977666664) ·
+[**Download ARM64 Setup + Portable**](https://github.com/untrod/apeir/actions/runs/46464423237/artifacts/15406426349) ·
 [Install and verify](../getting-started/INSTALL_WINDOWS.md) ·
 [Version and hashes](../getting-started/QUICK_START.md#download-metadata)
 
 ## Requirements
 
-WebView2 is required. The current 0.1.0-rc1 package is an unsigned Developer
-Preview. It has been built and checked on Windows 11 ARM64; Windows 10
+WebView2 is required. The unsigned 0.1.0-rc1 package was installed and
+its sidecars tested on Windows 11 ARM64. Windows 10
 installation and device-driver compatibility are still being verified.
 
 <a name="first-tablet-test"></a>

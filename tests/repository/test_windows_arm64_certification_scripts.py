@@ -40,6 +40,13 @@ def test_bundle_smoke_passes_all_installed_sidecars() -> None:
     assert "$currentUserRoot" not in script
     assert "if ($uninstall.ExitCode -ne 0)" in script
     assert "windows10_tablet_acceptance" in script
+    assert "windows10_installation_acceptance" in script
+    assert "verify_windows_native_sidecars.ps1" in script
+    assert "Get-CheckedPackageFile" in script
+    assert "installed_sidecar_sha256" in script
+    assert script.index(
+        "Uninstall left an installed application executable"
+    ) < script.index("uninstall_removed_executables = $true")
 
 
 def test_arm64_workflow_enforces_component_lock_and_joint_smoke() -> None:
