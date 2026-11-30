@@ -157,6 +157,11 @@ unsupported GPU/network/sensor metrics stay UNSUPPORTED.
 
 ### Overview / 概览
 
+A new Dashboard starts with project shortcuts and recent Workflow runs. Open
+**Model settings** to add a connection, or choose **View result** on a Workflow
+row to inspect that original run. Runtime, Kernel, usage and topology cards are
+available under **Add widget**. The status bar opens connection diagnostics.
+
 **Simple, Standard and Professional** change information density, not the saved
 panel arrangement. Widget settings add compact/comfortable density, theme-token
 accents, a small icon set, card/plain presentation and collection sorting.

@@ -4,7 +4,7 @@ import { parseStudioUIView, type StudioUIView } from "../../lib/studioExtensions
 import { parseWorkflowProgress, type WorkflowProgress } from "../../lib/studioOverview";
 import type { OperationsSnapshot } from "../OperationsConsole";
 
-export type StudioHealth = { running?: boolean; platform?: string; architecture?: string; kernel?: { configured?: boolean; connected?: boolean; ready?: boolean; state?: string } };
+export type StudioHealth = { running?: boolean; platform?: string; architecture?: string; provider_configured?: boolean; intelligence_mode?: "disabled" | "enabled"; kernel?: { configured?: boolean; connected?: boolean; ready?: boolean; state?: string } };
 type Read<T> = { data: T | null; loading: boolean; error: string; receivedAt: number | null };
 type Source = "operations" | "health" | "extensions" | "workflow";
 type Snapshot = Read<OperationsSnapshot> & { health: Read<StudioHealth>; extensions: Read<StudioUIView>; workflow: Read<WorkflowProgress[]>; invalidateExtensions: () => void; invalidateOperations: () => void; refresh: (sources?: readonly Source[]) => void; subscribeLive: (active: () => boolean, sources: readonly Source[]) => () => void };

@@ -3,7 +3,7 @@ export function WorkflowOutputs({ outputs, states, locale }: { outputs: Record<s
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
   const entries = Object.entries(outputs || {});
   if (!entries.length) return <p>{t("No step output yet.", "暂无节点输出。")}</p>;
-  return <section aria-label={t("Step outputs", "节点输出")} className="workflow-outputs">{entries.map(([id, value]) => {
+  return <section aria-label={t("Step outputs", "节点输出")} className="workflow-outputs" tabIndex={-1}>{entries.map(([id, value]) => {
     const record = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
     const display = record && (typeof record.content === "string" ? record.content : Object.prototype.hasOwnProperty.call(record, "value") ? record.value : record.structured_output ?? value);
     const text = typeof display === "string" ? display : JSON.stringify(display ?? value, null, 2) ?? "UNKNOWN";

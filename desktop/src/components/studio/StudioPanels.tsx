@@ -26,7 +26,7 @@ export type PanelContribution = {
   preferredDock?: "bottom";
   render: (props: PanelProps) => React.ReactNode;
 };
-export type PanelNavigation = { requestId: string; credentialProviderId?: string; conversationId?: string; filePath?: string; workspaceFile?: { path: string; sha256: string; controller?: string } };
+export type PanelNavigation = { requestId: string; credentialProviderId?: string; workflowRunId?: string; conversationId?: string; filePath?: string; workspaceFile?: { path: string; sha256: string; controller?: string } };
 export type PanelProps = { navigation?: PanelNavigation; config?: unknown; updateConfig: (config: unknown) => void; saveLayout: () => void; isVisible: () => boolean; locale: "en" | "zh"; onDraftChange: (dirty: boolean) => void; onDraftSnapshot: (drafts: WorkbenchDraft[]) => void; hasOtherDrafts?: () => boolean; open: (type: string, navigation?: PanelNavigation) => void; inspect: (view: DrawerView) => void };
 export const PANEL_GROUPS = [
   { id: "overview", en: "Overview", zh: "概览", icon: "dashboard", primary: "dashboard", types: ["dashboard", "usage"] },
@@ -66,7 +66,7 @@ export const STUDIO_PANELS: readonly PanelContribution[] = [
   { type: "diagnostics", en: "Diagnostics", zh: "诊断", owner: "Runtime health projection", render: () => <Projection collection="runtime" /> },
   { type: "documents", en: "Documents", zh: "文档", owner: "DocumentRuntime", render: () => <DocumentWorkbench /> },
   { type: "simulation", en: "Simulation", zh: "仿真", owner: "SimulationRuntime", render: () => <SimulationWorkbench /> },
-  { type: "usage", en: "Model Usage", zh: "模型用量", owner: "CostController / Usage accounting", render: p => <StudioUsage isVisible={p.isVisible} locale={p.locale} /> },
+  { type: "usage", en: "Model Usage", zh: "模型用量", owner: "CostController / Usage accounting", render: p => <StudioUsage isVisible={p.isVisible} locale={p.locale} open={p.open} /> },
   { type: "activity", en: "Governance Activity", zh: "治理活动", owner: "GovernanceStore audit projection", preferredDock: "bottom", render: () => <Projection collection="activity" /> },
   { type: "operations", en: "Operations Console", zh: "操作控制台", owner: "Existing Console / Governance", render: () => <OperationsConsole /> },
 ];

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { GridLayout, useContainerWidth, type Layout } from "react-grid-layout";
 import { noOverlapCompactor } from "react-grid-layout/core";
-import { compactDashboard, defaultDashboard, validateDashboard, WIDGET_TYPES, OVERVIEW_MODES, WIDGET_ACCENTS, WIDGET_ICONS, USAGE_FIELDS, dashboardMode, upgradeDashboard, moveDashboardWidget, type WidgetPresentation, type DashboardWidget } from "../../lib/studioDashboard";
+import { starterDashboard, defaultDashboard, validateDashboard, WIDGET_TYPES, OVERVIEW_MODES, WIDGET_ACCENTS, WIDGET_ICONS, USAGE_FIELDS, dashboardMode, upgradeDashboard, moveDashboardWidget, type WidgetPresentation, type DashboardWidget } from "../../lib/studioDashboard";
 import { captureStudioLayout, parseStudioLayout, MAX_LAYOUT_BYTES, type StudioLayout } from "../../lib/studioLayout";
 import { createStudioLayout } from "../../lib/studioLayout";
 import { useStudioSnapshot } from "./StudioData";
@@ -41,10 +41,14 @@ export function WorkOutcome({ row, locale }: { row: Record<string, unknown>; loc
 function Empty({ children, state = "UNKNOWN" }: { children: React.ReactNode; state?: string }) {
   return <div className="studio-empty" role="status"><Status state={state} /><span>{children}</span></div>;
 }
-function UsageWidget({ active, locale, presentation = {} }: { active: () => boolean; locale: Locale; presentation?: WidgetPresentation }) {
+function UsageWidget({ active, locale, open, presentation = {} }: { active: () => boolean; locale: Locale; open: PanelProps["open"]; presentation?: WidgetPresentation }) {
   const value = useCostSummary(active, presentation.day), t = translate(locale);
   if (value.status !== "ready" || !value.summary) return <Empty state={value.status === "loading" ? "LOADING" : "UNKNOWN"}>{value.error || t("Usage unavailable", "暂无用量数据")}</Empty>;
   const summary = value.summary, empty = summary.requests === 0 && summary.pending_requests === 0;
+  if (empty && !presentation.fields) return <><p>{t("No model requests yet", "尚无模型请求")}</p>
+    <button className="studio-detail-link" onClick={() => open("model-settings")}>{t("Open model settings", "打开模型设置")} <StudioIcon name="arrow" /></button>
+    <details className="studio-card-details"><summary>{t("Usage details", "用量详情")}</summary><UsageAccounting summary={summary} /></details>
+    <small>{summary.day} UTC · CostController</small></>;
   const shows = (field: typeof USAGE_FIELDS[number]) => !presentation.fields || presentation.fields.includes(field);
   return <>{shows("cost") && <><div className="studio-metric-value">{empty ? "—" : usageTotal(summary)}</div><div className="studio-metric-caption">{empty ? t("No model requests yet", "尚无模型请求") : t("Accounted cost · USD", "已记账费用 · USD")}</div></>}
     <dl className="studio-metric-pairs studio-usage-pairs">{shows("requests") && <div><dt>{t("Requests", "请求")}</dt><dd>{usageNumber(summary.requests)}</dd></div>}{shows("tokens") && <div><dt>Token</dt><dd>{empty ? "UNKNOWN" : usageNumber(summary.total_tokens)}</dd></div>}{shows("pending") && <div><dt>{t("Pending", "待核算")}</dt><dd>{usageNumber(summary.pending_requests)}</dd></div>}{shows("unknown_cost") && <div><dt>{t("Unknown cost", "费用未知")}</dt><dd>{usageNumber(summary.unknown_cost_requests)}</dd></div>}</dl>
@@ -68,11 +72,34 @@ function ProgressWidget({ locale, open }: { locale: Locale; open: PanelProps["op
   return <>{workflow.data.slice(0, 40).map(row => <div className="studio-widget-row" key={row.run_id}>
     <div className="studio-row-heading"><strong>{row.workflow_id}</strong><Status state={row.state.toUpperCase()} /></div>
     {row.step_counts ? <><small>{t("Recorded steps", "已记录步骤")}: {row.step_counts.completed + row.step_counts.skipped} / {row.step_counts.total} · {t("Skipped", "跳过")}: {row.step_counts.skipped}</small>{row.step_counts.total > 0 && <meter className="studio-meter" aria-label={t("Recorded steps", "已记录步骤")} min={0} max={row.step_counts.total} value={row.step_counts.completed + row.step_counts.skipped} />}</> : <small>{t("Step progress", "步骤进度")}: UNKNOWN</small>}
-    <details className="studio-card-details"><summary>Run ID</summary><code>{row.run_id}</code></details></div>)}<button className="studio-detail-link" onClick={() => open("workflow")}>{t("Open Workflow history", "打开工作流历史")} <StudioIcon name="arrow" /></button><small>{t("WorkflowStore · latest 100 runs · recorded steps are not an ETA or effect verification", "WorkflowStore · 最近 100 次运行 · 步骤进度不代表剩余时间或效果验证")}</small></>;
+    <div className="studio-workflow-shortcuts"><button className="studio-detail-link" onClick={() => open("workflow", { requestId: crypto.randomUUID(), workflowRunId: row.run_id })}>
+      {t("View result", "查看结果")} <StudioIcon name="arrow" /></button>
+      <details className="studio-card-details"><summary>Run ID</summary><code>{row.run_id}</code></details>
+    </div></div>)}<button className="studio-detail-link" onClick={() => open("workflow")}>{t("Open Workflow history", "打开工作流历史")} <StudioIcon name="arrow" /></button><small>{t("WorkflowStore · latest 100 runs · recorded steps are not an ETA or effect verification", "WorkflowStore · 最近 100 次运行 · 步骤进度不代表剩余时间或效果验证")}</small></>;
 }
 function QuickActions({ open, locale }: { open: PanelProps["open"]; locale: Locale }) {
   const t = translate(locale);
-  return <div className="studio-quick-actions">{([["chat", "chat", "Ask a model", "与模型对话"], ["files", "files", "Open a project", "打开项目"], ["workflow", "workflow", "Create a Workflow", "创建工作流"], ["models", "model", "Connect a model", "连接模型"], ["tasks", "tasks", "Inspect tasks", "检查任务"]] as const).map(([panel, icon, en, zh]) => <button key={panel} onClick={() => open(panel)}><StudioIcon name={icon} />{t(en, zh)}</button>)}</div>;
+  const { health } = useStudioSnapshot();
+  const modelsOff = health.data?.intelligence_mode === "disabled";
+  const needsModel = !modelsOff && health.data?.provider_configured === false;
+  const kernel = health.data?.kernel;
+  const kernelUnavailable = kernel?.configured === false || kernel?.ready === false;
+  return <>
+    <div className="studio-quick-actions">
+      <button onClick={() => open("files")}><StudioIcon name="files" />{t("Project files", "项目文件")}</button>
+      {needsModel && <button className="studio-quick-primary" onClick={() => open("model-settings")}><StudioIcon name="model" />{t("Connect a model", "连接模型")}</button>}
+      <button onClick={() => open("chat")}><StudioIcon name="chat" />{t("Ask a model", "与模型对话")}</button>
+      <button onClick={() => open("workflow")}><StudioIcon name="workflow" />{t("Create a Workflow", "创建工作流")}</button>
+      <button onClick={() => open("tasks")}><StudioIcon name="tasks" />{t("Inspect tasks", "检查任务")}</button>
+      {!needsModel && <button onClick={() => open("model-settings")}><StudioIcon name="model" />{t("Model settings", "模型设置")}</button>}
+    </div>
+    {(modelsOff || kernelUnavailable || health.error) && <div className="studio-overview-setup">
+      {modelsOff && <span>{t("Models are disabled on this Runtime.", "此运行时未启用模型。")}</span>}
+      {(kernelUnavailable || health.error) && <button className="studio-detail-link" onClick={() => open("diagnostics")}>
+        {health.error ? t("Check Runtime connection", "检查运行时连接") : t("Check Kernel connection", "检查内核连接")} <StudioIcon name="arrow" />
+      </button>}
+    </div>}
+  </>;
 }
 function EventWidget({ active, locale }: { active: () => boolean; locale: Locale }) {
   const t = translate(locale);
@@ -104,7 +131,7 @@ export function DeviceTopology({ nodes, devices, locale }: { nodes: Record<strin
 function DataWidget({ type, active, inspect, open, locale, presentation, sort = "source" }: { presentation?: WidgetPresentation; sort?: WidgetPresentation["sort"]; type: string; active: () => boolean; inspect: PanelProps["inspect"]; open: PanelProps["open"]; locale: Locale }) {
   const { data, loading, error, health } = useStudioSnapshot(), t = translate(locale);
   if (type.startsWith("ui:")) return <StudioExtensionView type={type} isVisible={active} locale={locale} />;
-  if (type === "usage") return <UsageWidget active={active} locale={locale} presentation={presentation} />;
+  if (type === "usage") return <UsageWidget active={active} locale={locale} open={open} presentation={presentation} />;
   if (type === "cache") return <CacheWidget active={active} locale={locale} presentation={presentation} />;
   if (type === "progress") return <ProgressWidget locale={locale} open={open} />;
   if (type === "quick-actions") return <QuickActions locale={locale} open={open} />;
@@ -138,8 +165,8 @@ function Widget({ widget, isVisible, inspect, open, locale }: { widget: Dashboar
   const { subscribeLive } = useStudioSnapshot();
   const active = useCallback(() => !widget.paused && isVisible() && document.visibilityState !== "hidden", [widget.paused, isVisible]);
   useEffect(() => {
-    if (["usage", "cache", "quick-actions", "events", "gpu", "network", "sensors"].includes(widget.type)) return;
-    return subscribeLive(active, [widget.type === "progress" ? "workflow" : widget.type.startsWith("ui:") ? "extensions" : widget.type === "kernel" || widget.type === "runtime" ? "health" : "operations"]);
+    if (["usage", "cache", "events", "gpu", "network", "sensors"].includes(widget.type)) return;
+    return subscribeLive(active, [widget.type === "progress" ? "workflow" : widget.type.startsWith("ui:") ? "extensions" : ["kernel", "runtime", "quick-actions"].includes(widget.type) ? "health" : "operations"]);
   }, [active, subscribeLive, widget.type]);
   return widget.paused ? <Empty state="PAUSED">{translate(locale)("Updates paused", "已暂停刷新")}</Empty> : <DataWidget type={widget.type} presentation={widget.presentation} sort={widget.presentation?.sort} active={active} inspect={inspect} open={open} locale={locale} />;
 }
@@ -200,7 +227,7 @@ export function StudioDashboard({ config, updateConfig, isVisible, locale, inspe
   return <section className={`studio-dashboard overview-${dashboardMode(dashboard)} ${editing ? "dashboard-editing" : "dashboard-browsing"}`} aria-label="Dashboard builder">
     <header className="studio-dashboard-toolbar"><strong>{t("Overview", "概览")}</strong><span className="studio-dashboard-mode">{editing ? t("Editing layout", "正在编辑布局") : ""}</span><button onClick={() => { refresh(); void refreshCostSummary(); }} title={t("Refresh shared Runtime data", "刷新 Runtime 数据")}>{t("Refresh data", "刷新数据")} <StudioIcon name="refresh" /></button>
     <label className="studio-overview-mode"><select aria-label={t("Overview mode", "概览模式")} value={dashboardMode(dashboard)} onChange={event => updateConfig(upgradeDashboard(dashboard, event.target.value as typeof OVERVIEW_MODES[number]))}>{OVERVIEW_MODES.map((mode, index) => <option key={mode} value={mode}>{t(["Simple", "Standard", "Professional"][index], ["简洁", "标准", "专业"][index])}</option>)}</select></label>
-    {editing && <><label><select aria-label="Widget type" value={type} onChange={event => setType(event.target.value)}>{WIDGET_TYPES.map(type => <option key={type} value={type}>{titles[type][locale === "zh" ? 1 : 0]}</option>)}{contributions.map(({ contribution }) => <option key={contribution.type} value={contribution.type}>{contribution.title}</option>)}</select></label><button onClick={() => add()}><StudioIcon name="add" />{t("Add widget", "添加组件")}</button><details className="studio-menu studio-dashboard-menu" ref={menu}><summary aria-label={t("Dashboard options", "仪表盘选项")}>···</summary><div className="studio-menu-content"><button onClick={saveLayout}>{t("Save dashboard", "保存仪表盘")}</button><button onClick={exportLayout}>{t("Export dashboard", "导出仪表盘")}</button><button onClick={() => input.current?.click()}>{t("Import dashboard", "导入仪表盘")}</button><button onClick={() => change(compactDashboard().widgets)}>{t("Reset dashboard", "重置仪表盘")}</button></div></details></>}
+    {editing && <><label><select aria-label="Widget type" value={type} onChange={event => setType(event.target.value)}>{WIDGET_TYPES.map(type => <option key={type} value={type}>{titles[type][locale === "zh" ? 1 : 0]}</option>)}{contributions.map(({ contribution }) => <option key={contribution.type} value={contribution.type}>{contribution.title}</option>)}</select></label><button onClick={() => add()}><StudioIcon name="add" />{t("Add widget", "添加组件")}</button><details className="studio-menu studio-dashboard-menu" ref={menu}><summary aria-label={t("Dashboard options", "仪表盘选项")}>···</summary><div className="studio-menu-content"><button onClick={saveLayout}>{t("Save dashboard", "保存仪表盘")}</button><button onClick={exportLayout}>{t("Export dashboard", "导出仪表盘")}</button><button onClick={() => input.current?.click()}>{t("Import dashboard", "导入仪表盘")}</button><button onClick={() => change(starterDashboard().widgets)}>{t("Reset dashboard", "重置仪表盘")}</button></div></details></>}
     </header>
     {message && <p role="alert">{message}</p>}
     <input hidden ref={input} type="file" aria-label="Import dashboard" accept="application/json,.json" onChange={async event => {
@@ -229,7 +256,7 @@ export function StudioDashboard({ config, updateConfig, isVisible, locale, inspe
   </section>;
 }
 
-export function StudioUsage({ isVisible, locale }: Pick<PanelProps, "isVisible" | "locale">) {
+export function StudioUsage({ isVisible, locale, open }: Pick<PanelProps, "isVisible" | "locale" | "open">) {
   const active = useCallback(() => isVisible() && document.visibilityState !== "hidden", [isVisible]);
-  return <section className="studio-projection" aria-label={translate(locale)("Model Usage", "模型用量")}><UsageWidget active={active} locale={locale} /></section>;
+  return <section className="studio-projection" aria-label={translate(locale)("Model Usage", "模型用量")}><UsageWidget active={active} locale={locale} open={open} /></section>;
 }

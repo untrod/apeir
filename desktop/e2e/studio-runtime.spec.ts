@@ -441,6 +441,22 @@ print(r.start(d.workflow_id,d.version,idempotency_key="overview-original").run_i
   await expect(page.getByText("Recorded steps: 1 / 1 · Skipped: 0", { exact: true })).toHaveCount(2);
   await expect(page.getByText(original, { exact: true })).toHaveCount(2);
   expect(reads).toBe(1);
+  const originalRead = page.waitForRequest(request => request.method() === "GET" && new URL(request.url()).pathname === `/api/v1/workflow/runs/${original}`);
+  await page.getByRole("button", { name: "View result", exact: true }).first().click();
+  await originalRead;
+  const result = page.locator(".studio-workflow-result");
+  await expect(result.getByText("overview.read-reference", { exact: true })).toBeVisible();
+  await expect(result.getByText("actual-result", { exact: true })).toBeVisible();
+  await expect(result.getByRole("region", { name: "Step outputs", exact: true })).toBeFocused();
+  const draftId = page.getByRole("textbox", { name: "Workflow ID", exact: true });
+  await draftId.fill("overview.unsaved-draft");
+  const overview = page.getByRole("button", { name: "Overview", exact: true });
+  await overview.click();
+  await page.getByRole("button", { name: "View result", exact: true }).first().click();
+  await expect(result.getByText("actual-result", { exact: true })).toBeVisible();
+  await expect(draftId).toHaveValue("overview.unsaved-draft");
+  await overview.click();
+  await expect(page.getByRole("region", { name: "Dashboard builder" })).toBeVisible();
   await page.getByRole("combobox", { name: "Overview mode", exact: true }).selectOption("professional");
   await page.getByRole("button", { name: "Customize Overview", exact: true }).click();
   await page.getByRole("button", { name: "Settings Cache tokens", exact: true }).click();
@@ -854,6 +870,19 @@ test("Studio keeps the everyday view compact and layout editing explicit across 
   await page.getByRole("textbox", { name: "Search panels" }).fill("dashboard");
   await page.getByRole("button", { name: "Dashboard", exact: true }).click();
   const dashboard = page.getByRole("region", { name: "Dashboard builder" });
+  await expect(dashboard.getByRole("button", { name: "Project files", exact: true })).toBeVisible();
+  await expect(dashboard.getByRole("heading", { name: "Workflow Progress", exact: true })).toBeVisible();
+  await expect(dashboard.locator(".studio-widget")).toHaveCount(2);
+  await dashboard.getByRole("button", { name: "Model settings", exact: true }).click();
+  const preferences = page.getByRole("region", { name: "Application settings" });
+  await expect(preferences.getByRole("tab", { name: "Models & credentials", exact: true })).toHaveAttribute("aria-selected", "true");
+  await closeSettings(page);
+  await page.getByRole("button", { name: "Customize Overview", exact: true }).click();
+  for (const type of ["runtime", "kernel", "usage"]) {
+    await dashboard.getByRole("combobox", { name: "Widget type", exact: true }).selectOption(type);
+    await dashboard.getByRole("button", { name: "Add widget", exact: true }).click();
+  }
+  await page.getByRole("button", { name: "Done editing", exact: true }).click();
   await expect(dashboard.locator('[data-state="ONLINE"]')).toBeVisible();
   await expect(dashboard.locator('[data-state="UNCONFIGURED"]')).toBeVisible();
   await expect(dashboard.getByText("No model requests yet", { exact: true })).toBeVisible();
@@ -927,7 +956,7 @@ test("Studio retains readable controls at browser 2x DPI with touch and keyboard
     await expect(page.getByRole("textbox", { name: "Search panels" })).toBeFocused();
     await page.getByRole("textbox", { name: "Search panels" }).fill("dashboard");
     await page.getByRole("button", { name: "Dashboard", exact: true }).click();
-    await expect(page.locator('[data-widget-id="widget-1"] [data-state="ONLINE"]')).toBeVisible();
+    await expect(page.getByRole("button", { name: "Project files", exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("studio-overview-2x-touch-source-browser.png"), fullPage: true, animations: "disabled" });
     expect(errors).toEqual([]); expect(mutations).toEqual([]);
   } finally { await context.close(); }

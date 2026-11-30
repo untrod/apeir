@@ -84,6 +84,7 @@ function download(name: string, value: unknown) {
 export function StudioWorkflow({
   locale,
   open,
+  navigation,
   onDraftChange,
   onDraftSnapshot,
 }: PanelProps) {
@@ -379,7 +380,7 @@ export function StudioWorkflow({
       if (active.current) setBusy(false);
     }
   }
-  async function inspect(id: string, graph: WorkflowDefinition | null = null, openOriginal = false) {
+  const inspect = useCallback(async (id: string, graph: WorkflowDefinition | null = null, openOriginal = false) => {
     const check = captureRuntimeConnection();
     const sequence = ++inspections.current;
     const detail = await api<{
@@ -390,6 +391,7 @@ export function StudioWorkflow({
       definition_status?: string;
     }>(`/api/v1/workflow/runs/${encodeURIComponent(id)}`);
     check();
+    if (detail.run.run_id !== id) throw new Error("Runtime returned a different Workflow run.");
     if (active.current && sequence === inspections.current) {
       const original = detail.definition_status === "MATCH" && detail.definition ? workflowDefinition(detail.definition) : null;
       if (openOriginal && original) {
@@ -403,7 +405,25 @@ export function StudioWorkflow({
       setEvents(detail.events);
       setStepBindings(detail.step_bindings ?? {});
     }
-  }
+  }, [fitCanvas]);
+  const resultDetails = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const runId = navigation?.workflowRunId;
+    if (!runId) return;
+    setError("");
+    const pending = inspect(runId);
+    const sequence = inspections.current;
+    void pending.catch(error => {
+      if (active.current && sequence === inspections.current) setError(error instanceof Error ? error.message : String(error));
+    });
+  }, [inspect, navigation]);
+  useEffect(() => {
+    if (!run?.run_id || run.run_id !== navigation?.workflowRunId) return;
+    const details = resultDetails.current;
+    const target = details?.querySelector<HTMLElement>(".workflow-outputs") ?? details?.querySelector("summary");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest" });
+  }, [navigation, run?.run_id]);
   let inputsMatchRun = false;
   try { inputsMatchRun = sameWorkflowInputs(JSON.parse(inputs), run?.inputs || {}); } catch { /* Invalid input remains an unsubmitted draft. */ }
   const graphMatchesRun =
@@ -1282,7 +1302,7 @@ export function StudioWorkflow({
           return <button key={type} role="menuitem" disabled={paramsPending || !stepAvailable(type)} onClick={() => addStep(type, nodeMenu.position)}>{stepTitle(type)}{!stepAvailable(type) && <small>{t("Unsupported", "不支持")}</small>}</button>;
         })}</div>)}
       </div>}
-      <details open={!!run} className="studio-workflow-result">
+      <details ref={resultDetails} open={!!run} className="studio-workflow-result">
         <summary>
           {t("Execution / Evidence", "执行 / 证据")}
           {run && ` · ${run.state}`}

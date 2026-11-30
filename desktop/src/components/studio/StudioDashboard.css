@@ -87,3 +87,8 @@
 
 .studio-usage-fields { display:flex; flex-wrap:wrap; gap:6px 10px; margin:0; border:1px solid var(--nous-border); padding:4px 8px; }
 .studio-usage-fields legend { padding:0 4px; font-size:11px; color:var(--nous-text-secondary); }
+
+.studio-overview-setup, .studio-workflow-shortcuts { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+.studio-overview-setup { color:var(--nous-text-secondary); margin-top:4px; }
+.studio-workflow-shortcuts > .studio-card-details { margin-top:0; }
+.studio-quick-actions > button.studio-quick-primary { background:var(--nous-accent); color:var(--nous-text-inverse); border-color:var(--nous-accent); }

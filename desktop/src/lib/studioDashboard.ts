@@ -69,6 +69,15 @@ export const defaultDashboard = (): DashboardConfig => ({ schemaVersion: 1, widg
 /** New layouts are denser; config-less version-1 layouts retain their original geometry. */
 export const compactDashboard = (types: readonly WidgetType[] = ["runtime", "kernel", "nodes", "works", "usage", "evidence"]): DashboardConfig => ({ schemaVersion: 1, widgets: types.map((type, i) => ({ id: `widget-${i + 1}`, type, title: "", x: (i % 3) * 4, y: Math.floor(i / 3) * 4, w: 4, h: 4, paused: false })) });
 
+/** The everyday starter shows the actions and history available in a fresh workspace. */
+export const starterDashboard = (): DashboardConfig => ({
+  schemaVersion: 1,
+  widgets: [
+    { id: "widget-1", type: "quick-actions", title: "", x: 0, y: 0, w: 12, h: 3, paused: false },
+    { id: "widget-2", type: "progress", title: "", x: 0, y: 3, w: 12, h: 6, paused: false },
+  ],
+});
+
 /** Keyboard changes use the same bounds/collision admission as pointer changes. */
 export function moveDashboardWidget(value: DashboardConfig, widgetId: string, key: string, resize = false): DashboardConfig {
   const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key];

@@ -4,7 +4,7 @@ import { Actions, DockLocation, I18nLabelDefaults, Layout, Model, TabNode, type 
 import { useRuntimeConfigVersion } from "../../store";
 import { getRuntimeConfigVersion, type GlobalSearchResult } from "../../lib/api";
 import { useTheme } from "../../theme";
-import { compactDashboard } from "../../lib/studioDashboard";
+import { starterDashboard } from "../../lib/studioDashboard";
 import { typo } from "../../design";
 import { activeStudioTab, captureStudioLayout, createStudioLayout, discardsProtectedPanel, dockStudioTab, focusStudioTab, loadStudioLayout, MAX_LAYOUT_BYTES, parseStudioLayout, STUDIO_LAYOUT_KEY, STUDIO_TEMPLATES, studioModel, studioMinimumSize, studioPanelSize, type StudioLayout } from "../../lib/studioLayout";
 import { useStudioPanels, StudioPanel, StudioSnapshot, PANEL_GROUPS } from "./StudioPanels";
@@ -279,7 +279,7 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
     const target = auxiliaryGroup ?? (auxiliary ? root : group ?? root);
     if (!target) return;
     const location = auxiliaryGroup ? DockLocation.CENTER : auxiliary ? DockLocation.BOTTOM : group ? DockLocation.CENTER : DockLocation.RIGHT;
-    const added = model.doAction(Actions.addTab({ type: "tab", id: `panel-${crypto.randomUUID()}`, component: type, name: panel[locale], ...studioPanelSize(type), ...(type === "dashboard" ? { config: compactDashboard() } : {}) }, target.getId(), location, -1, true));
+    const added = model.doAction(Actions.addTab({ type: "tab", id: `panel-${crypto.randomUUID()}`, component: type, name: panel[locale], ...studioPanelSize(type), ...(type === "dashboard" ? { config: starterDashboard() } : {}) }, target.getId(), location, -1, true));
     if (added instanceof TabNode) rememberView(added);
     setRevision(value => value + 1); closeUtility();
   };
@@ -295,6 +295,7 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
     return existing ?? activeStudioTab(model);
   };
   const openWithNavigation = (type: string, request?: PanelNavigation) => {
+    if (type === "model-settings") { openSettings("models"); return; }
     if (type === "credentials") {
       if (!credentialBusy && !dirty.current.has(SETTINGS_DRAFT)) setCredentialRequest(request);
       openSettings("credentials");
@@ -302,7 +303,7 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
     }
     const target = reveal(type);
     if (!target || !request) return;
-    if (dirty.current.has(target.getId())) {
+    if (dirty.current.has(target.getId()) && !(type === "workflow" && request.workflowRunId)) {
       setMessage(t("Send or clear the current draft before changing its context.", "请先发送或清空当前草稿，再更换上下文。")); return;
     }
     setNavigation(previous => ({ ...previous, [target.getId()]: request }));
@@ -428,7 +429,7 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
     </div>}
     {tabs.map(node => <StablePanel key={node.getId()} node={node} host={getHost(node.getId())} navigation={navigation[node.getId()]} dirty={dirty.current} onProtectionChange={onProtectionChange} onSnapshot={value => remember(`${epoch}:${node.getId()}`, value)} open={openWithNavigation} inspect={setSelection} config={node.getConfig()} locale={locale} saveLayout={save} updateConfig={config => { if (JSON.stringify(node.getConfig()) !== JSON.stringify(config)) { model.doAction(Actions.updateNodeAttributes(node.getId(), { config })); setRevision(value => value + 1); } }} />)}
     <CommandPalette commands={commands} open={utility === "commands"} onClose={closeUtility} onSearchResult={searchResult} />
-    <footer className="studio-footer"><span role="status">{message === t("Layout saved.", "布局已保存。") ? message : `${tabs.length} ${t(tabs.length === 1 ? "panel" : "panels", "个面板")}`}</span><StudioConnectionStatus disabled={credentialBusy} locale={locale} open={() => reveal("dashboard")} /><span>{editing ? t("Editing layout", "正在编辑布局") : t("Workspace", "工作区")} · Ctrl/⌘ ⇧ P</span></footer>
+    <footer className="studio-footer"><span role="status">{message === t("Layout saved.", "布局已保存。") ? message : `${tabs.length} ${t(tabs.length === 1 ? "panel" : "panels", "个面板")}`}</span><StudioConnectionStatus disabled={credentialBusy} locale={locale} open={() => reveal("diagnostics")} /><span>{editing ? t("Editing layout", "正在编辑布局") : t("Workspace", "工作区")} · Ctrl/⌘ ⇧ P</span></footer>
   </section></StudioPresentation.Provider>;
 }
 
