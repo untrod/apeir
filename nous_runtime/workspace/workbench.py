@@ -6,14 +6,16 @@ import difflib
 import hashlib
 import os
 import shutil
+import stat
 import sys
 import tempfile
+from collections.abc import Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
 from functools import wraps
-from typing import Any, Iterable
+from pathlib import Path, PurePosixPath
+from typing import Any
 from uuid import uuid4
 
 from nous_runtime.capability.sandbox import run_process_strict
@@ -26,6 +28,7 @@ from nous_runtime.workspace.isolation import (
 )
 
 _MAX_READ_BYTES = 512 * 1024
+_FILE_PREVIEW_CHARS = 480
 _MAX_WRITE_BYTES = 1024 * 1024
 _MAX_FILES = 500
 _MAX_SCAN_FILES = 5_000
@@ -101,6 +104,10 @@ class WorkbenchError(ValueError):
 
 class WorkbenchConflict(WorkbenchError):
     """The file changed after the caller read or previewed it."""
+
+
+class WorkbenchFileNotFound(WorkbenchError):
+    """An admitted relative file path is absent."""
 
 
 def _mutation_locked(method):
@@ -219,11 +226,19 @@ class DeveloperWorkbench:
             "profiles": self.profiles(),
         }
 
-    def read_file(self, path: str) -> dict[str, Any]:
-        target = self._resolve(path, require_exists=True)
-        if not target.is_file():
-            raise WorkbenchError("The requested path is not a file.")
-        data = self._read_bytes(target)
+    def read_file(self, path: str, *, preview: bool = False) -> dict[str, Any]:
+        target = self._resolve(path, require_exists=False)
+        relative = self._relative(target)
+        if preview and relative != path:
+            raise WorkbenchError("File previews require a direct workspace path.")
+        try:
+            if not stat.S_ISREG(target.stat().st_mode):
+                raise WorkbenchError("The requested path is not a file.")
+            data = self._read_bytes(target, follow_internal_links=not preview)
+        except FileNotFoundError as exc:
+            raise WorkbenchFileNotFound(
+                f"Workspace path does not exist: {path}"
+            ) from exc
         try:
             content = data.decode("utf-8")
         except UnicodeDecodeError as exc:
@@ -231,8 +246,8 @@ class DeveloperWorkbench:
                 "The workbench currently supports UTF-8 text files only."
             ) from exc
         return {
-            "path": self._relative(target),
-            "content": content,
+            "path": relative,
+            "content": content[:_FILE_PREVIEW_CHARS] if preview else content,
             "size_bytes": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
             "language": self._language(target.suffix),
@@ -910,9 +925,14 @@ class DeveloperWorkbench:
                 if resolved.is_file():
                     yield resolved
 
-    def _read_bytes(self, path: Path) -> bytes:
+    def _read_bytes(self, path: Path, *, follow_internal_links: bool = True) -> bytes:
         try:
-            return read_workspace_bytes(self.root, path, max_bytes=_MAX_READ_BYTES)
+            return read_workspace_bytes(
+                self.root,
+                path,
+                max_bytes=_MAX_READ_BYTES,
+                follow_internal_links=follow_internal_links,
+            )
         except WorkspaceReadLimitError as exc:
             raise WorkbenchError(
                 "The file exceeds the 512 KiB workbench read limit."

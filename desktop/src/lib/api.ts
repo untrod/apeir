@@ -896,8 +896,8 @@ export const fetchWorkbenchFiles = (path = ".", limit = 500) => {
   return api<WorkbenchListing>(`/api/v1/developer/workspace/files?${params.toString()}`);
 };
 
-export const fetchWorkbenchFile = (path: string) =>
-  api<WorkbenchFile>(`/api/v1/developer/workspace/file?path=${encodeURIComponent(path)}`);
+export const fetchWorkbenchFile = (path: string, options?: { signal?: AbortSignal; preview?: boolean }) =>
+  api<WorkbenchFile>(`/api/v1/developer/workspace/file?path=${encodeURIComponent(path)}${options?.preview ? "&preview=true" : ""}`, { signal: options?.signal });
 
 export const searchWorkbench = (query: string, path = ".", limit = 200) => {
   const params = new URLSearchParams({ q: query, path, limit: String(limit) });

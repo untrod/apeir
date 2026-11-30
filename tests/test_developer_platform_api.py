@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from nous_runtime.api.developer_routes import (
@@ -20,6 +22,46 @@ from nous_runtime.api.developer_routes import (
 )
 from nous_runtime.api.routes import route
 from nous_runtime.events import EventStream, RunEvent
+
+
+def test_workspace_preview_is_bounded_and_identifies_the_full_saved_revision(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("NOUS_WORKSPACE_ROOT", str(tmp_path))
+    relative = "PROJECT_CONTEXT.md"
+    preview = {"path": relative, "preview": "true"}
+    target = tmp_path / relative
+    assert handle_developer_workspace_file(preview)["error"]["code"] == "NOUS_NOT_FOUND"
+    assert not target.exists()
+
+    content = "要点\n" + "🍐" * 600
+    original = content.encode()
+    target.write_bytes(original)
+    result = handle_developer_workspace_file(preview)["data"]
+    assert result["content"] == content[:480]
+    assert result["sha256"] == hashlib.sha256(original).hexdigest()
+    assert result["size_bytes"] == len(original)
+    assert (
+        handle_developer_workspace_file({"path": relative})["data"]["content"]
+        == content
+    )
+
+
+def test_workspace_preview_cannot_render_another_file_through_an_alias(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("NOUS_WORKSPACE_ROOT", str(tmp_path))
+    target = tmp_path / "personal.txt"
+    target.write_text("only open this directly")
+    try:
+        (tmp_path / "PROJECT_CONTEXT.md").symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"Symbolic links unavailable: {exc}")
+    result = handle_developer_workspace_file(
+        {"path": "PROJECT_CONTEXT.md", "preview": "true"}
+    )
+    assert result["ok"] is False
+    assert "only open this directly" not in str(result)
 
 
 @pytest.mark.parametrize("reserved", [".nous", ".git", "nested/.NOUS"])

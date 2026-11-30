@@ -157,7 +157,7 @@ unsupported GPU/network/sensor metrics stay UNSUPPORTED.
 
 ### Overview / 概览
 
-A new Dashboard starts with project shortcuts and recent Workflow runs. Open
+A new Dashboard starts with project shortcuts, recent Workflow runs and project notes. Open
 **Model settings** to add a connection, or choose **View result** on a Workflow
 row to inspect that original run. Runtime, Kernel, usage and topology cards are
 available under **Add widget**. The status bar opens connection diagnostics.
@@ -176,6 +176,7 @@ the same Layout library, import validation and size limits.
 | Model Usage / Cache tokens | Existing CostController, selected UTC day (today by default). Nullable counters remain UNKNOWN; estimates remain estimates. Cached-input share is not money saved. |
 | Workflow Progress | Existing WorkflowStore, newest100 runs. Recorded completed/skipped steps are not an ETA, a test result or independent effect verification. Expand Run ID for the original identity. |
 | Quick Actions | Opens the existing Chat, Files, Models, Tasks or Workflow panel. Adding a separate instance remains available through Add panel. It never submits a task. |
+| Project notes | A short preview of `PROJECT_CONTEXT.md` in the active workspace. Existing dashboards can add the card through **Add widget**. |
 | Node resources / topology | Current trusted resource reports and exact Device-to-Node bindings. No inferred GPU load or network throughput. |
 
 In **Widget settings**, Usage and Cache cards accept a UTC date; **Today** restores
@@ -191,6 +192,15 @@ currently configured policy, not a reconstructed historical policy.
 
 快捷入口优先切回已打开的面板，保留未提交的对话草稿。关闭面板、停止等待
 和取消后端执行仍是不同操作。布局文件不保存提示词、API密钥或审批权限。
+
+Use **Create project notes** to draft the file in the workspace editor. Preview and save
+the change through the usual approval flow. The card refreshes from the workspace
+while visible. To use the notes in a conversation, choose **Attach to chat** and
+send your message. Chat submits the saved file reference, and Runtime checks the
+revision again before handing context to the model.
+
+在**项目要点**中可以置顶计划、负责人和验收标准。保存后的内容随工程文件保留，
+打开概览时会刷新。点击**附到对话**只准备附件，发送消息后才会使用该版本。
 
 GitHub authorization/activity and Ollama download/load/unload management are not
 implemented in Overview. Configure supported local endpoints in Models; service

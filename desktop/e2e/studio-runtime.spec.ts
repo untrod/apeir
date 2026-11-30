@@ -283,11 +283,11 @@ test.afterAll(async () => {
   expect(failures).toEqual([]);
 });
 
-async function open(page: Page) {
+async function open(page: Page, url = runtimes[0].url) {
   page.on("pageerror", error => console.error(error.stack || error.message));
   await page.addInitScript(({ url, token }) => {
     sessionStorage.setItem("nous_server_url", url); sessionStorage.setItem("nous_server_token", token);
-  }, { url: runtimes[0].url, token });
+  }, { url, token });
   await page.goto("/");
   await expect(page.getByRole("region", { name: "APEIR Studio", exact: true })).toBeVisible();
 }
@@ -872,7 +872,7 @@ test("Studio keeps the everyday view compact and layout editing explicit across 
   const dashboard = page.getByRole("region", { name: "Dashboard builder" });
   await expect(dashboard.getByRole("button", { name: "Project files", exact: true })).toBeVisible();
   await expect(dashboard.getByRole("heading", { name: "Workflow Progress", exact: true })).toBeVisible();
-  await expect(dashboard.locator(".studio-widget")).toHaveCount(2);
+  await expect(dashboard.locator(".studio-widget")).toHaveCount(3);
   await dashboard.getByRole("button", { name: "Model settings", exact: true }).click();
   const preferences = page.getByRole("region", { name: "Application settings" });
   await expect(preferences.getByRole("tab", { name: "Models & credentials", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -937,6 +937,76 @@ test("Studio keeps the everyday view compact and layout editing explicit across 
   await expect(page.getByRole("button", { name: "自定义概览", exact: true })).toBeVisible();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("apeir.studio.layout.v1")!).schemaVersion)).toBe(1);
   expect(errors).toEqual([]); expect(mutations).toEqual([]);
+});
+
+test("Project notes save through approval, refresh from disk and attach only in the current project", async ({ page }, info) => {
+  const directory = await mkdtemp(join(tmpdir(), "apeir-project-notes-"));
+  const selected = await port();
+  const url = `http://127.0.0.1:${selected}`;
+  const host = spawn(globalThis.process.env.APEIR_TEST_PYTHON || "python", [resolve("e2e/automation_host.py"), "--workspace", directory, "--port", String(selected)], {
+    cwd: directory, env: { ...globalThis.process.env, PYTHONPATH: resolve(".."), NOUS_WORKSPACE_ROOT: directory, NOUS_API_TOKEN: token, NOUS_NO_INTELLIGENCE: "1" }, stdio: "ignore",
+  });
+  runtimes.push({ process: host, directory, url });
+  const headers = { Authorization: `Bearer ${token}` };
+  await expect.poll(async () => {
+    if (host.exitCode !== null) throw new Error("Project notes test host exited before readiness");
+    try { return (await page.request.get(`${url}/api/v1/status`, { headers })).ok(); } catch { return false; }
+  }, { timeout: 10000 }).toBe(true);
+  const verifier = "fake-project-notes-pkce-" + "x".repeat(64);
+  const challenge = await page.request.post(`${url}/api/v1/control/human/challenge`, { headers, data: { code_challenge: createHash("sha256").update(verifier).digest("base64url") } });
+  const { data } = await challenge.json();
+  const nonce = new URL(data.authorization_url).searchParams.get("nonce");
+  const session = await page.request.post(`${url}/api/v1/control/human/session`, { headers, data: { challenge_id: data.challenge_id, code: `fake-automation-code:${nonce}`, code_verifier: verifier } });
+  expect((await session.json()).ok).toBe(true);
+  await open(page, url);
+  await revealView(page, "Dashboard");
+  const names = { path: "PROJECT_CONTEXT.md", update: "The next release requires offline startup." };
+  const draft = "# Release task\n\n- Owner: Studio team\n- Acceptance: USB workspace opens\n";
+  const dashboard = page.getByRole("region", { name: "Dashboard builder" });
+  const note = dashboard.locator(".studio-widget").filter({ has: page.getByRole("heading", { name: "Project notes", exact: true }) });
+  await note.getByRole("button", { name: "Create project notes", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Workspace file path", exact: true })).toHaveValue(names.path);
+  await expect(readFile(join(directory, names.path))).rejects.toMatchObject({ code: "ENOENT" });
+  await page.getByRole("textbox", { name: "Code editor", exact: true }).fill(draft);
+  await page.getByRole("button", { name: "Preview diff", exact: true }).click();
+  await page.getByRole("button", { name: "Save atomically", exact: true }).click();
+  const approval = page.getByRole("button", { name: "Approve once and save", exact: true });
+  await expect(approval).toBeVisible();
+  await expect(readFile(join(directory, names.path))).rejects.toMatchObject({ code: "ENOENT" });
+  await approval.click();
+  await expect.poll(() => readFile(join(directory, names.path), "utf8").catch(() => "")).toBe(draft);
+
+  await revealView(page, "Dashboard");
+  await expect(note.getByText("Owner: Studio team", { exact: false })).toBeVisible({ timeout: 8000 });
+  await writeFile(join(directory, names.path), names.update + "\n");
+  await expect(note.getByText(names.update, { exact: true })).toBeVisible({ timeout: 8000 });
+  await workspaceMenu(page);
+  await page.getByRole("button", { name: "Save layout", exact: true }).click();
+  const saved = await page.evaluate(() => localStorage.getItem("apeir.studio.layout.v1"));
+  expect(saved).toContain("project-notes");
+  expect(saved).not.toContain(names.update);
+  expect(saved).not.toContain(createHash("sha256").update(names.update + "\n").digest("hex"));
+  await page.reload();
+  await expect(note.getByText(names.update, { exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("studio-project-notes.png"), animations: "disabled" });
+  const mutations: string[] = [];
+  page.on("request", request => { if (request.url().includes("/api/") && !["GET", "OPTIONS"].includes(request.method())) mutations.push(new URL(request.url()).pathname); });
+  await note.getByRole("button", { name: "Attach to chat", exact: true }).click();
+  const chat = page.getByRole("region", { name: "AI conversation", exact: true });
+  await expect(chat.getByLabel("Selected workspace reference")).toContainText(names.path);
+  expect(mutations).toEqual([]);
+  await revealView(page, "Operations Console");
+  await page.getByText("Controller connection", { exact: true }).click();
+  // Browser cookies are scoped by hostname. Keep the two Controllers' HTTP identities distinct.
+  await page.getByRole("textbox", { name: "API URL" }).fill(runtimes[1].url.replace("127.0.0.1", "localhost"));
+  await page.getByLabel("Service session token", { exact: true }).fill(token);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByText("Controller connection changed.", { exact: false })).toBeVisible();
+  await revealView(page, "Dashboard");
+  await expect(note.getByRole("button", { name: "Create project notes", exact: true })).toBeVisible();
+  await expect(page.getByText(names.update, { exact: true })).toHaveCount(0);
+  await revealView(page, "Chat");
+  await expect(chat.getByLabel("Selected workspace reference")).toHaveCount(0);
 });
 
 test("Studio retains readable controls at browser 2x DPI with touch and keyboard access", async ({ browser }, info) => {

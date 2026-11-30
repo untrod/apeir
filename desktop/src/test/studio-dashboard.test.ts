@@ -22,7 +22,7 @@ it("keeps legacy implicit geometry while making only newly created dashboards co
 
 it("starts new dashboards with project actions and original Workflow results", () => {
   const starter = starterDashboard();
-  expect(starter.widgets.map(widget => widget.type)).toEqual(["quick-actions", "progress"]);
+  expect(starter.widgets.map(widget => widget.type)).toEqual(["quick-actions", "progress", "project-notes"]);
   expect(validateDashboard(starter)).toEqual(starter);
   expect(defaultDashboard().widgets.map(widget => widget.type)).toEqual(["runtime", "kernel", "nodes", "works", "usage", "evidence"]);
 });

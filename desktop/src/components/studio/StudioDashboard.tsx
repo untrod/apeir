@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { GridLayout, useContainerWidth, type Layout } from "react-grid-layout";
 import { noOverlapCompactor } from "react-grid-layout/core";
-import { starterDashboard, defaultDashboard, validateDashboard, WIDGET_TYPES, OVERVIEW_MODES, WIDGET_ACCENTS, WIDGET_ICONS, USAGE_FIELDS, dashboardMode, upgradeDashboard, moveDashboardWidget, type WidgetPresentation, type DashboardWidget } from "../../lib/studioDashboard";
+import { starterDashboard, defaultDashboard, validateDashboard, WIDGET_TYPES, OVERVIEW_MODES, WIDGET_ACCENTS, WIDGET_ICONS, USAGE_FIELDS, PROJECT_NOTES_PATH, dashboardMode, upgradeDashboard, moveDashboardWidget, type WidgetPresentation, type DashboardWidget } from "../../lib/studioDashboard";
+import { getConfig } from "../../lib/api";
 import { captureStudioLayout, parseStudioLayout, MAX_LAYOUT_BYTES, type StudioLayout } from "../../lib/studioLayout";
 import { createStudioLayout } from "../../lib/studioLayout";
 import { useStudioSnapshot } from "./StudioData";
@@ -21,6 +22,7 @@ import "./StudioDashboard.css";
 
 const titles: Record<string, [string, string]> = {
   cache: ["Cache tokens", "缓存 Token"], progress: ["Workflow Progress", "工作流进度"], "quick-actions": ["Quick Actions", "快捷入口"],
+  "project-notes": ["Project notes", "项目要点"],
   topology: ["Device Topology", "设备拓扑"], runtime: ["Runtime", "运行时"], kernel: ["Kernel", "内核"], nodes: ["Nodes", "节点"], devices: ["Device Status", "设备状态"], resources: ["Node CPU / RAM", "节点 CPU / 内存"], usage: ["Model Usage", "模型用量"], works: ["Work Timeline", "任务时间线"], evidence: ["Evidence", "证据"], activity: ["Governance Audit", "治理审计"], diagnostics: ["Error Diagnostics", "错误诊断"], events: ["EventStream", "事件流"], gpu: ["GPU Metrics", "GPU 指标"], network: ["Network Throughput", "网络吞吐"], sensors: ["Device Sensors", "设备传感器"],
 };
 const text = (value: unknown) => value === undefined || value === null || value === "" ? "UNKNOWN" : String(value);
@@ -68,7 +70,7 @@ function CacheWidget({ active, locale, presentation }: { active: () => boolean; 
 function ProgressWidget({ locale, open }: { locale: Locale; open: PanelProps["open"] }) {
   const { workflow } = useStudioSnapshot(), t = translate(locale);
   if (workflow.error || !workflow.data) return <Empty state={workflow.loading ? "LOADING" : "UNAVAILABLE"}>{workflow.error || t("Loading Workflow history", "正在加载工作流历史")}</Empty>;
-  if (!workflow.data.length) return <><Empty>{t("No Workflow runs yet", "尚无工作流运行记录")}</Empty><button onClick={() => open("workflow")}>{t("Create a Workflow", "创建工作流")}</button></>;
+  if (!workflow.data.length) return <><p>{t("No Workflow runs yet", "尚无工作流运行记录")}</p><button className="studio-detail-link" onClick={() => open("workflow")}>{t("Create a Workflow", "创建工作流")} <StudioIcon name="arrow" /></button></>;
   return <>{workflow.data.slice(0, 40).map(row => <div className="studio-widget-row" key={row.run_id}>
     <div className="studio-row-heading"><strong>{row.workflow_id}</strong><Status state={row.state.toUpperCase()} /></div>
     {row.step_counts ? <><small>{t("Recorded steps", "已记录步骤")}: {row.step_counts.completed + row.step_counts.skipped} / {row.step_counts.total} · {t("Skipped", "跳过")}: {row.step_counts.skipped}</small>{row.step_counts.total > 0 && <meter className="studio-meter" aria-label={t("Recorded steps", "已记录步骤")} min={0} max={row.step_counts.total} value={row.step_counts.completed + row.step_counts.skipped} />}</> : <small>{t("Step progress", "步骤进度")}: UNKNOWN</small>}
@@ -128,12 +130,35 @@ export function DeviceTopology({ nodes, devices, locale }: { nodes: Record<strin
   if (!nodes.length && !devices.length) return <Empty>{t("No nodes or devices", "暂无节点或设备")}</Empty>;
   return <div className="studio-topology" aria-label={t("Device topology", "设备拓扑")}>{nodes.slice(0, 40).map((node, i) => <div key={String(node.node_id ?? i)}><div className="studio-row-heading"><strong>▣ {text(node.node_name || node.node_id)}</strong><Status state={node.connected === true ? "CONNECTED" : node.connected === false ? "OFFLINE" : "UNKNOWN"} /></div><small>{t("Trust", "信任")}: {text(node.trust_status)}</small><ul>{devices.filter(device => typeof node.node_id === "string" && node.node_id && device.node_id === node.node_id).slice(0, 40).map(item)}</ul></div>)}{unbound.length > 0 && <div><small>{t("Node binding", "节点绑定")}: UNKNOWN</small><ul>{unbound.slice(0, 40).map(item)}</ul></div>}</div>;
 }
+function ProjectNotesWidget({ locale, open }: { locale: Locale; open: PanelProps["open"] }) {
+  const { projectNotes } = useStudioSnapshot();
+  const t = translate(locale);
+  if (projectNotes.loading && !projectNotes.data) return <Empty state="LOADING">{t("Loading project notes", "正在读取项目要点")}</Empty>;
+  if (projectNotes.error || !projectNotes.data) return <Empty state="UNAVAILABLE">{t("Could not read project notes", "无法读取项目要点")}</Empty>;
+  const { file } = projectNotes.data;
+  if (!file) return <>
+    <p>{t("Pin plans, owners, or acceptance criteria for this project.", "把计划、负责人或验收标准置顶到首页。")}</p>
+    <button onClick={() => open("editor", { requestId: crypto.randomUUID(), newFilePath: PROJECT_NOTES_PATH })}>{t("Create project notes", "创建项目要点")}</button>
+  </>;
+  const attachable = file.size_bytes > 0 && file.size_bytes <= 64 * 1024;
+  const truncated = new TextEncoder().encode(file.content).length < file.size_bytes;
+  return <>
+    <div className="studio-workflow-shortcuts">
+      <button onClick={() => open("editor", { requestId: crypto.randomUUID(), filePath: file.path })}>{t("Open notes", "打开要点")}</button>
+      {attachable && <button onClick={() => open("chat", { requestId: crypto.randomUUID(), workspaceFile: { path: file.path, sha256: file.sha256, controller: getConfig().url } })}>{t("Attach to chat", "附到对话")}</button>}
+    </div>
+    {file.size_bytes > 64 * 1024 && <small>{t("Attachments are limited to 64 KiB.", "对话附件上限为 64 KiB。")}</small>}
+    {file.content ? <p className="studio-project-notes">{file.content}{truncated ? "…" : ""}</p> : <p>{t("Notes are empty", "项目要点为空")}</p>}
+  </>;
+}
+
 function DataWidget({ type, active, inspect, open, locale, presentation, sort = "source" }: { presentation?: WidgetPresentation; sort?: WidgetPresentation["sort"]; type: string; active: () => boolean; inspect: PanelProps["inspect"]; open: PanelProps["open"]; locale: Locale }) {
   const { data, loading, error, health } = useStudioSnapshot(), t = translate(locale);
   if (type.startsWith("ui:")) return <StudioExtensionView type={type} isVisible={active} locale={locale} />;
   if (type === "usage") return <UsageWidget active={active} locale={locale} open={open} presentation={presentation} />;
   if (type === "cache") return <CacheWidget active={active} locale={locale} presentation={presentation} />;
   if (type === "progress") return <ProgressWidget locale={locale} open={open} />;
+  if (type === "project-notes") return <ProjectNotesWidget locale={locale} open={open} />;
   if (type === "quick-actions") return <QuickActions locale={locale} open={open} />;
   if (type === "events") return <EventWidget active={active} locale={locale} />;
   if (["gpu", "network", "sensors"].includes(type)) return <Empty state="UNSUPPORTED">{t("No metric source", "暂无指标来源")}</Empty>;
@@ -166,6 +191,7 @@ function Widget({ widget, isVisible, inspect, open, locale }: { widget: Dashboar
   const active = useCallback(() => !widget.paused && isVisible() && document.visibilityState !== "hidden", [widget.paused, isVisible]);
   useEffect(() => {
     if (["usage", "cache", "events", "gpu", "network", "sensors"].includes(widget.type)) return;
+    if (widget.type === "project-notes") return subscribeLive(active, ["project-notes"]);
     return subscribeLive(active, [widget.type === "progress" ? "workflow" : widget.type.startsWith("ui:") ? "extensions" : ["kernel", "runtime", "quick-actions"].includes(widget.type) ? "health" : "operations"]);
   }, [active, subscribeLive, widget.type]);
   return widget.paused ? <Empty state="PAUSED">{translate(locale)("Updates paused", "已暂停刷新")}</Empty> : <DataWidget type={widget.type} presentation={widget.presentation} sort={widget.presentation?.sort} active={active} inspect={inspect} open={open} locale={locale} />;
@@ -225,7 +251,11 @@ export function StudioDashboard({ config, updateConfig, isVisible, locale, inspe
     download(captureStudioLayout({ layout: base.layout }, base));
   };
   return <section className={`studio-dashboard overview-${dashboardMode(dashboard)} ${editing ? "dashboard-editing" : "dashboard-browsing"}`} aria-label="Dashboard builder">
-    <header className="studio-dashboard-toolbar"><strong>{t("Overview", "概览")}</strong><span className="studio-dashboard-mode">{editing ? t("Editing layout", "正在编辑布局") : ""}</span><button onClick={() => { refresh(); void refreshCostSummary(); }} title={t("Refresh shared Runtime data", "刷新 Runtime 数据")}>{t("Refresh data", "刷新数据")} <StudioIcon name="refresh" /></button>
+    <header className="studio-dashboard-toolbar"><strong>{t("Overview", "概览")}</strong><span className="studio-dashboard-mode">{editing ? t("Editing layout", "正在编辑布局") : ""}</span><button onClick={() => {
+      refresh();
+      if (dashboard.widgets.some(widget => widget.type === "project-notes" && !widget.paused)) refresh(["project-notes"]);
+      void refreshCostSummary();
+    }} title={t("Refresh shared Runtime data", "刷新 Runtime 数据")}>{t("Refresh data", "刷新数据")} <StudioIcon name="refresh" /></button>
     <label className="studio-overview-mode"><select aria-label={t("Overview mode", "概览模式")} value={dashboardMode(dashboard)} onChange={event => updateConfig(upgradeDashboard(dashboard, event.target.value as typeof OVERVIEW_MODES[number]))}>{OVERVIEW_MODES.map((mode, index) => <option key={mode} value={mode}>{t(["Simple", "Standard", "Professional"][index], ["简洁", "标准", "专业"][index])}</option>)}</select></label>
     {editing && <><label><select aria-label="Widget type" value={type} onChange={event => setType(event.target.value)}>{WIDGET_TYPES.map(type => <option key={type} value={type}>{titles[type][locale === "zh" ? 1 : 0]}</option>)}{contributions.map(({ contribution }) => <option key={contribution.type} value={contribution.type}>{contribution.title}</option>)}</select></label><button onClick={() => add()}><StudioIcon name="add" />{t("Add widget", "添加组件")}</button><details className="studio-menu studio-dashboard-menu" ref={menu}><summary aria-label={t("Dashboard options", "仪表盘选项")}>···</summary><div className="studio-menu-content"><button onClick={saveLayout}>{t("Save dashboard", "保存仪表盘")}</button><button onClick={exportLayout}>{t("Export dashboard", "导出仪表盘")}</button><button onClick={() => input.current?.click()}>{t("Import dashboard", "导入仪表盘")}</button><button onClick={() => change(starterDashboard().widgets)}>{t("Reset dashboard", "重置仪表盘")}</button></div></details></>}
     </header>

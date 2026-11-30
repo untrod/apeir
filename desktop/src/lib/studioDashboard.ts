@@ -1,5 +1,6 @@
 /** Bounded presentation configuration. Never serialises Runtime data or permission. */
-export const WIDGET_TYPES = ["runtime", "kernel", "nodes", "devices", "resources", "usage", "cache", "progress", "quick-actions", "works", "evidence", "activity", "diagnostics", "events", "gpu", "network", "sensors", "topology"] as const;
+export const WIDGET_TYPES = ["runtime", "kernel", "nodes", "devices", "resources", "usage", "cache", "progress", "quick-actions", "project-notes", "works", "evidence", "activity", "diagnostics", "events", "gpu", "network", "sensors", "topology"] as const;
+export const PROJECT_NOTES_PATH = "PROJECT_CONTEXT.md";
 export type WidgetType = typeof WIDGET_TYPES[number];
 export const OVERVIEW_MODES = ["simple", "standard", "professional"] as const;
 export const WIDGET_ACCENTS = ["neutral", "accent", "info"] as const;
@@ -74,7 +75,8 @@ export const starterDashboard = (): DashboardConfig => ({
   schemaVersion: 1,
   widgets: [
     { id: "widget-1", type: "quick-actions", title: "", x: 0, y: 0, w: 12, h: 3, paused: false },
-    { id: "widget-2", type: "progress", title: "", x: 0, y: 3, w: 12, h: 6, paused: false },
+    { id: "widget-2", type: "progress", title: "", x: 0, y: 3, w: 6, h: 6, paused: false },
+    { id: "widget-3", type: "project-notes", title: "", x: 6, y: 3, w: 6, h: 6, paused: false },
   ],
 });
 
