@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Model } from "flexlayout-react";
-import { compactDashboard, defaultDashboard, validateDashboard, upgradeDashboard, moveDashboardWidget } from "../lib/studioDashboard";
+import { compactDashboard, defaultDashboard, validateDashboard, upgradeDashboard, moveDashboardWidget, starterDashboard } from "../lib/studioDashboard";
 import { captureStudioLayout, createStudioLayout, parseStudioLayout, studioModel } from "../lib/studioLayout";
 
 const layout = (config: unknown) => {
@@ -18,6 +18,13 @@ it("keeps legacy implicit geometry while making only newly created dashboards co
   const network = createStudioLayout("network");
   expect(JSON.stringify(network)).toContain('"type":"topology"');
   expect(JSON.stringify(network)).toContain('"type":"resources"');
+});
+
+it("starts new dashboards with project actions and original Workflow results", () => {
+  const starter = starterDashboard();
+  expect(starter.widgets.map(widget => widget.type)).toEqual(["quick-actions", "progress"]);
+  expect(validateDashboard(starter)).toEqual(starter);
+  expect(defaultDashboard().widgets.map(widget => widget.type)).toEqual(["runtime", "kernel", "nodes", "works", "usage", "evidence"]);
 });
 
 describe("Dashboard shares the bounded Studio presentation contract", () => {
