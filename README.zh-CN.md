@@ -13,8 +13,8 @@
 
 把模型、项目和工作流放进同一个工作台。
 
-APEIR Studio 将项目文件、对话和可视化工作流连接起来。修改先看 Diff，操作经过审批，
-执行结果随时可查。界面可以按自己的习惯组合，不必围着固定页面工作。
+APEIR 是本地优先的开源工作台。Studio 将项目文件、对话和可视化工作流放在一起，
+APEIR Runtime 负责权限、执行和结果记录。修改前可以查看 Diff，工作台布局也能按需要调整。
 
 [**⬇ Windows x64**](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15404149048) ·
 [**Windows ARM64**](https://github.com/untrod/apeir/actions/runs/46464423237/artifacts/15406426349) ·

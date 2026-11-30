@@ -452,8 +452,9 @@ def test_readme_zh_maintains_runtime_neutrality():
     for phrase in prohibited:
         assert phrase not in content, f"README.zh-CN.md contains prohibited phrase: '{phrase}'"
 
-    assert "我们不是什么" in content or "不是" in content, \
-        "README.zh-CN.md should contain a 'What we are NOT' section"
+    # Mirror the English README's product positioning in Chinese.
+    for phrase in ("开源", "本地优先", "APEIR Runtime"):
+        assert phrase in content, f"README.zh-CN.md should mention '{phrase}'"
 
 
 # Test 9: No AI-tool attribution patterns in code or docs
