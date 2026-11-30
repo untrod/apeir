@@ -71,8 +71,6 @@ jobs:
           NATIVE_ARCH: ${{ inputs.native_arch }}
         shell: pwsh
         run: |
-          python -m pip install .
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $root = Join-Path $env:RUNNER_TEMP "native-preflight"
           $admission = Get-Content -LiteralPath (Join-Path $root "admission.json") -Raw | ConvertFrom-Json
           ./scripts/ci/verify_windows_arm64_bundle.ps1 -RepoRoot . -ExpectedVersion $admission.version -Target $admission.target -ArtifactName "windows-$env:NATIVE_ARCH-native-development-build" -PackageRoot (Join-Path $root "package") -EvidencePath (Join-Path $root "installed-smoke.json")

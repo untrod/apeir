@@ -12,12 +12,18 @@ import asyncio
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 import time
 from urllib.parse import urlsplit
 import uuid
 
-from compat.nki_client import NKIClient, NKIError, NKIRequest, NKI_VERSION
+# Windows smoke runs this diagnostic with python -I. Load the client from the
+# same reviewed checkout so the driver needs only Python's standard library.
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from compat.nki_client import NKIClient, NKIError, NKIRequest, NKI_VERSION  # noqa: E402
 
 
 class HealthRequest(NKIRequest):
