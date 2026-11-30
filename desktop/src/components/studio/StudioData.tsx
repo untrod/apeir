@@ -1,16 +1,30 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { api, captureRuntimeConnection } from "../../lib/api";
+import { api, ApiError, captureRuntimeConnection, fetchWorkbenchFile, type WorkbenchFile } from "../../lib/api";
+import { PROJECT_NOTES_PATH } from "../../lib/studioDashboard";
 import { parseStudioUIView, type StudioUIView } from "../../lib/studioExtensions";
 import { parseWorkflowProgress, type WorkflowProgress } from "../../lib/studioOverview";
 import type { OperationsSnapshot } from "../OperationsConsole";
 
 export type StudioHealth = { running?: boolean; platform?: string; architecture?: string; provider_configured?: boolean; intelligence_mode?: "disabled" | "enabled"; kernel?: { configured?: boolean; connected?: boolean; ready?: boolean; state?: string } };
 type Read<T> = { data: T | null; loading: boolean; error: string; receivedAt: number | null };
-type Source = "operations" | "health" | "extensions" | "workflow";
-type Snapshot = Read<OperationsSnapshot> & { health: Read<StudioHealth>; extensions: Read<StudioUIView>; workflow: Read<WorkflowProgress[]>; invalidateExtensions: () => void; invalidateOperations: () => void; refresh: (sources?: readonly Source[]) => void; subscribeLive: (active: () => boolean, sources: readonly Source[]) => () => void };
+type Source = "operations" | "health" | "extensions" | "workflow" | "project-notes";
+type Snapshot = Read<OperationsSnapshot> & { health: Read<StudioHealth>; extensions: Read<StudioUIView>; workflow: Read<WorkflowProgress[]>; projectNotes: Read<{ file: WorkbenchFile | null }>; invalidateExtensions: () => void; invalidateOperations: () => void; refresh: (sources?: readonly Source[]) => void; subscribeLive: (active: () => boolean, sources: readonly Source[]) => () => void };
 const empty = { data: null, loading: true, error: "", receivedAt: null };
-const Context = createContext<Snapshot>({ ...empty, health: empty, extensions: empty, workflow: empty, invalidateExtensions: () => {}, invalidateOperations: () => {}, refresh: () => {}, subscribeLive: () => () => {} });
+const Context = createContext<Snapshot>({ ...empty, health: empty, extensions: empty, workflow: empty, projectNotes: empty, invalidateExtensions: () => {}, invalidateOperations: () => {}, refresh: () => {}, subscribeLive: () => () => {} });
 export const useStudioSnapshot = () => useContext(Context);
+
+async function readProjectNotes(signal: AbortSignal) {
+  try {
+    const file = await fetchWorkbenchFile(PROJECT_NOTES_PATH, { signal, preview: true });
+    if (file?.path !== PROJECT_NOTES_PATH || typeof file.content !== "string" || typeof file.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(file.sha256) || !Number.isSafeInteger(file.size_bytes) || file.size_bytes < 0) {
+      throw new Error("Invalid project notes response.");
+    }
+    return { file };
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "NOUS_NOT_FOUND") return { file: null };
+    throw error;
+  }
+}
 
 /** Transient reads of existing APIs, shared by all panels. No Runtime state owner. */
 export function StudioSnapshot({ children }: { children: React.ReactNode }) {
@@ -18,6 +32,7 @@ export function StudioSnapshot({ children }: { children: React.ReactNode }) {
   const [health, setHealth] = useState<Read<StudioHealth>>(empty);
   const [extensions, setExtensions] = useState<Read<StudioUIView>>(empty);
   const [workflow, setWorkflow] = useState<Read<WorkflowProgress[]>>(empty);
+  const [projectNotes, setProjectNotes] = useState<Snapshot["projectNotes"]>(empty);
   const [guard] = useState(captureRuntimeConnection);
   const alive = useRef(false);
   const flights = useRef(new Map<Source, AbortController>());
@@ -33,6 +48,14 @@ export function StudioSnapshot({ children }: { children: React.ReactNode }) {
         try {
           guard();
           const loading = <T,>(value: Read<T>) => ({ ...value, loading: true, error: "" });
+          if (source === "project-notes") {
+            setProjectNotes(loading);
+            const data = await readProjectNotes(abort.signal);
+            if (!current()) return;
+            const receivedAt = Date.now(); received.current[source] = receivedAt;
+            setProjectNotes({ data, loading: false, error: "", receivedAt });
+            return;
+          }
           if (source === "operations") setOperations(loading); else if (source === "health") setHealth(loading); else if (source === "workflow") setWorkflow(loading); else setExtensions(loading);
           const path = source === "operations" ? "/api/v1/control/operations" : source === "health" ? "/api/v1/health/detailed" : source === "workflow" ? "/api/v1/workflow" : "/api/v1/studio/extensions";
           const raw = await api<unknown>(path, { signal: abort.signal });
@@ -46,7 +69,7 @@ export function StudioSnapshot({ children }: { children: React.ReactNode }) {
           // A superseded read cannot restore disabled extensions or old Controller data.
           if (alive.current && flights.current.get(source) === abort) {
             const failed = { data: null, loading: false, error: error instanceof Error ? error.message : "Runtime unavailable.", receivedAt: null };
-            if (source === "operations") setOperations(failed); else if (source === "health") setHealth(failed); else if (source === "workflow") setWorkflow(failed); else setExtensions(failed);
+            if (source === "operations") setOperations(failed); else if (source === "health") setHealth(failed); else if (source === "workflow") setWorkflow(failed); else if (source === "project-notes") setProjectNotes(failed); else setExtensions(failed);
           }
         } finally { if (flights.current.get(source) === abort) flights.current.delete(source); }
       };
@@ -81,6 +104,6 @@ export function StudioSnapshot({ children }: { children: React.ReactNode }) {
     const pending = flights.current;
     return () => { alive.current = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", poll); for (const abort of pending.values()) abort.abort(); pending.clear(); };
   }, [refresh]);
-  const value = useMemo(() => ({ ...operations, health, extensions, workflow, invalidateExtensions, invalidateOperations, refresh, subscribeLive }), [operations, health, extensions, workflow, invalidateExtensions, invalidateOperations, refresh, subscribeLive]);
+  const value = useMemo(() => ({ ...operations, health, extensions, workflow, projectNotes, invalidateExtensions, invalidateOperations, refresh, subscribeLive }), [operations, health, extensions, workflow, projectNotes, invalidateExtensions, invalidateOperations, refresh, subscribeLive]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

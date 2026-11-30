@@ -67,7 +67,7 @@ const input: React.CSSProperties = {
 export type WorkbenchDraft = { path: string; content: string; originalSha256: string };
 export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChange, onDraftSnapshot, embeddedConversation = true, onDiscussSavedFile, locale = "en" }: {
   onDiscussSavedFile?: (reference: { path: string; sha256: string; controller: string }) => void; onOpenEnvironments?: () => void; onDraftChange?: (protectedDraft: boolean) => void;
-  navigation?: { requestId: string; filePath?: string };
+  navigation?: { requestId: string; filePath?: string; newFilePath?: string };
   onDraftSnapshot?: (drafts: WorkbenchDraft[]) => void; embeddedConversation?: boolean; locale?: "en" | "zh";
 }) {
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
@@ -241,20 +241,23 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
     } finally { setBusy(false); }
   };
 
-  const newFile = () => {
+  const newFile = (path?: string) => {
     if (busy || pending || closeTarget !== null) return;
+    const existing = path && tabs.find(tab => tab.controller === getConfig().url && (tab.path === path || tab.loadedPath === path));
+    if (existing) { switchTab(existing.id); return; }
     if (tabs.length >= maxEditorTabs) { setError("Close a file tab before opening another; the editor is limited to 12 tabs."); return; }
     const id = ++tabSequence.current;
-    const tab: EditorTab = { id, controller: getConfig().url, path: `untitled-${id}.py`,
+    const tab: EditorTab = { id, controller: getConfig().url, path: path ?? `untitled-${id}.py`,
       content: "", loadedPath: "", loadedContent: "", sha256: "", preview: null, writeResult: null };
     rememberTab(tab); restoreTab(tab);
   };
 
   const navigationHandled = useRef<string>();
   useEffect(() => {
-    if (!navigation?.filePath || navigationHandled.current === navigation.requestId || busy || pending || closeTarget !== null) return;
+    if (!navigation || (!navigation.filePath && !navigation.newFilePath) || navigationHandled.current === navigation.requestId || busy || pending || closeTarget !== null) return;
     navigationHandled.current = navigation.requestId;
-    void loadFile(navigation.filePath);
+    if (navigation.filePath) void loadFile(navigation.filePath);
+    else newFile(navigation.newFilePath);
   });
 
   const selectFile = (path: string) => {

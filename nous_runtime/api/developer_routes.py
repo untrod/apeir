@@ -224,8 +224,19 @@ def handle_developer_workspace_files(
 
 
 def handle_developer_workspace_file(params: dict[str, Any]) -> dict[str, Any]:
+    from nous_runtime.workspace.workbench import WorkbenchFileNotFound
+
+    preview = params.get("preview") == "true"
     try:
-        return ok_response(_workbench().read_file(str(params.get("path") or "")))
+        return ok_response(
+            _workbench().read_file(str(params.get("path") or ""), preview=preview)
+        )
+    except WorkbenchFileNotFound as exc:
+        return (
+            err_response("NOUS_NOT_FOUND", str(exc))
+            if preview
+            else _workbench_error(exc)
+        )
     except (OSError, TypeError, ValueError) as exc:
         return _workbench_error(exc)
 
