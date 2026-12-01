@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 
@@ -8,6 +10,25 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 def _read(relative: str) -> str:
     return (REPO_ROOT / relative).read_text(encoding="utf-8")
+
+
+def test_native_probe_starts_with_isolated_standard_library_python(tmp_path) -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            str(REPO_ROOT / "scripts/ci/probe_native_nki.py"),
+            "--help",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--endpoint" in result.stdout
+    assert "--resume-from" in result.stdout
 
 
 def test_sidecar_smoke_starts_authenticated_kernel_before_runtime() -> None:
