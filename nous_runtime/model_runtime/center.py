@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -69,11 +70,18 @@ class ModelCenterService:
             self.models_root / "transactions.json"
         )
 
-    def snapshot(self) -> dict[str, Any]:
-        models = [
-            self._view(record)
+    def snapshot(
+        self, *, configured_provider_models: Iterable[ModelRecord] = ()
+    ) -> dict[str, Any]:
+        models_by_id = {
+            record.descriptor.model_id: self._view(record)
             for record in self.registry.list(include_removed=True)
-        ]
+        }
+        for record in configured_provider_models:
+            model_id = record.descriptor.model_id
+            if model_id not in models_by_id:
+                models_by_id[model_id] = self._view(record, default_health="unknown")
+        models = sorted(models_by_id.values(), key=lambda model: model.model_id)
         hardware = detect_hardware_snapshot(self.workspace_root)
         return {
             "schema_version": "1.0",
@@ -218,7 +226,9 @@ class ModelCenterService:
         result["repaired"] = result["ok"]
         return result
 
-    def _view(self, record: ModelRecord) -> ModelCenterModel:
+    def _view(
+        self, record: ModelRecord, *, default_health: str = "healthy"
+    ) -> ModelCenterModel:
         descriptor = record.descriptor
         evaluation = self.evaluations.summary(descriptor.model_id)
         health = str(record.health.get("status") or "").lower()
@@ -226,7 +236,7 @@ class ModelCenterService:
             health = (
                 "unhealthy"
                 if record.state is ModelLifecycleState.BROKEN
-                else "healthy"
+                else default_health
             )
         scores = {
             "reasoning": _LEVEL_SCORE[descriptor.reasoning_level],
