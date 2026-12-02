@@ -59,16 +59,10 @@ class ModelCenterService:
     def __init__(self, workspace_root: str | Path = ".nous") -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.models_root = self.workspace_root / "models"
-        self.registry = ModelRuntimeRegistry(
-            self.models_root / "registry.json"
-        )
-        self.evaluations = ModelEvaluationStore(
-            self.models_root / "evaluations.json"
-        )
+        self.registry = ModelRuntimeRegistry(self.models_root / "registry.json")
+        self.evaluations = ModelEvaluationStore(self.models_root / "evaluations.json")
         self.distribution = ModelDistributionManager(self.registry)
-        self.journal = TransactionJournal(
-            self.models_root / "transactions.json"
-        )
+        self.journal = TransactionJournal(self.models_root / "transactions.json")
 
     def snapshot(
         self, *, configured_provider_models: Iterable[ModelRecord] = ()
@@ -89,8 +83,7 @@ class ModelCenterService:
             "summary": {
                 "total": len(models),
                 "enabled": sum(
-                    item.state == ModelLifecycleState.ENABLED.value
-                    for item in models
+                    item.state == ModelLifecycleState.ENABLED.value for item in models
                 ),
                 "healthy": sum(item.health == "healthy" for item in models),
                 "recoverable_operations": len(self.journal.incomplete()),
@@ -124,9 +117,7 @@ class ModelCenterService:
             raise ModelRegistryError(f"catalog model not found: {model_id}")
         if any(not item.license_approved for item in model.packages):
             if not accept_license:
-                raise ModelRegistryError(
-                    "explicit license acceptance is required"
-                )
+                raise ModelRegistryError("explicit license acceptance is required")
         downloader = ResumableModelDownloader(
             self.models_root / "downloads" / model_id.replace("/", "_"),
             journal=self.journal,
@@ -143,9 +134,7 @@ class ModelCenterService:
             location=location,
             metadata={
                 "catalog_version": catalog.catalog_version,
-                "package_ids": [
-                    item.package_id for item in model.packages
-                ],
+                "package_ids": [item.package_id for item in model.packages],
                 "artifact_paths": downloaded,
             },
             replace_existing=replace_existing,
@@ -181,9 +170,7 @@ class ModelCenterService:
         if record.state is ModelLifecycleState.ENABLED:
             record = self.registry.disable(model_id)
         if record.state is not ModelLifecycleState.REMOVED:
-            record = self.registry.transition(
-                model_id, ModelLifecycleState.REMOVED
-            )
+            record = self.registry.transition(model_id, ModelLifecycleState.REMOVED)
         return {
             **self._view(record).to_dict(),
             "files_preserved": True,
@@ -214,13 +201,9 @@ class ModelCenterService:
     def repair(self, model_id: str) -> dict[str, Any]:
         record = self.registry.require(model_id)
         if record.location and not Path(record.location).exists():
-            raise ModelRegistryError(
-                "cannot repair: model location does not exist"
-            )
+            raise ModelRegistryError("cannot repair: model location does not exist")
         if record.state is ModelLifecycleState.BROKEN:
-            record = self.registry.transition(
-                model_id, ModelLifecycleState.REGISTERED
-            )
+            record = self.registry.transition(model_id, ModelLifecycleState.REGISTERED)
         result = self.verify(model_id)
         result["state"] = record.state.value
         result["repaired"] = result["ok"]
@@ -256,7 +239,8 @@ class ModelCenterService:
             capability_scores=scores,
             evaluation=evaluation.to_dict() if evaluation else None,
             location=record.location,
-            recoverable=record.state in {
+            recoverable=record.state
+            in {
                 ModelLifecycleState.BROKEN,
                 ModelLifecycleState.PARTIAL,
             },
