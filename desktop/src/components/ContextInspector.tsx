@@ -15,6 +15,16 @@ function Source({ value, locale }: { value: unknown; locale: "en" | "zh" }) {
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
   const source = record(value);
   if (source.kind === "conversation_summary") return <>{t("Archived conversation excerpt · incomplete history · not authorization", "历史对话摘录 · 非完整记忆 · 不授予权限")}</>;
+  if (source.kind === "saved_memory") return <>
+    {t("Saved memory", "已保存的记忆")} · {array(source.items).length}
+    <ul>{array(source.items).slice(0, 4).map((value, index) => {
+      const item = record(value);
+      return <li key={index}>{item.scope === "project" ? t("Project", "项目") : t("Personal", "个人")}
+        {" · "}{item.reason === "pinned" ? t("Pinned", "置顶") : t("Matched the request", "与请求匹配")}
+        {" · "}{t("Revision", "版本")} {number(item.revision)} <code title={String(item.id || "")}>{String(item.id || "").slice(0, 8)}</code>
+      </li>;
+    })}</ul>
+  </>;
   if (source.kind === "tool_result") return <>
     {t("Tool result", "工具结果")} · {String(source.tool || "unknown")} · {source.ok === true ? t("read/operation returned data", "读取或操作已返回数据") : t("failed; no successful read claimed", "失败；未声明读取成功")}
     {source.tool === "read_file" && source.ok === true && <div>

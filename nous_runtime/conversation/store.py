@@ -134,6 +134,25 @@ class ConversationStore:
                     ON messages(conversation_id, sequence);
                 CREATE INDEX IF NOT EXISTS idx_conversations_workspace_owner
                     ON conversations(workspace_id, owner_id, updated_at);
+                CREATE TABLE IF NOT EXISTS personal_memory_settings (
+                    owner TEXT PRIMARY KEY,
+                    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+                );
+                CREATE TABLE IF NOT EXISTS personal_memory (
+                    id TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    scope TEXT NOT NULL CHECK (scope IN ('personal', 'project')),
+                    title TEXT NOT NULL,
+                    normalized_title TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    pinned INTEGER NOT NULL CHECK (pinned IN (0, 1)),
+                    revision INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(owner, scope, normalized_title)
+                );
+                CREATE TABLE IF NOT EXISTS temporary_memory_conversations (
+                    conversation_id TEXT PRIMARY KEY REFERENCES conversations(conversation_id) ON DELETE CASCADE
+                );
                 """
             )
 
@@ -369,6 +388,23 @@ class ConversationStore:
                 "latest_message_preserved": True,
             },
         }
+
+    def disable_conversation_memory(self, conversation_id: str) -> None:
+        with self._db() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO temporary_memory_conversations VALUES (?)",
+                (conversation_id,),
+            )
+
+    def conversation_memory_disabled(self, conversation_id: str) -> bool:
+        with self._db() as connection:
+            return (
+                connection.execute(
+                    "SELECT 1 FROM temporary_memory_conversations WHERE conversation_id = ?",
+                    (conversation_id,),
+                ).fetchone()
+                is not None
+            )
 
     def iter_messages(
         self,

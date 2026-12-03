@@ -28,6 +28,7 @@ class ChatRequest:
     agent_mode: str = "agent"
     request_id: str = ""
     workspace_file_refs: tuple[Any, ...] = ()
+    temporary_memory: bool = False
 
 
 @dataclass(frozen=True)

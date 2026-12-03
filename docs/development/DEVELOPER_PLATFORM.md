@@ -59,7 +59,8 @@ Model requests use the existing Gateway; an adapter supplies an implementation,
 not approval for its own operations.
 
 [Context and Usage](../operations/guides/CONTEXT_AND_USAGE.md) explains selected
-files, model input, Tokens and cost. Unreported usage remains unknown.
+files, model input, Tokens and cost. [Remember me](../operations/guides/CONTEXT_AND_USAGE.md#remember-me)
+covers reviewed, opt-in recall through the local Runtime. Unreported usage remains unknown.
 
 ## Workflow
 

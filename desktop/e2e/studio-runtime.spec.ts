@@ -1716,6 +1716,44 @@ test("Settings lists saved model connections and preserves them after reload wit
   await info.attach("settings-model-connection-acceptance", { body: JSON.stringify({ scope: "actual model-disabled Runtime HTTP and Chromium; not native credential or live inference qualification", configured_model: "settings-model-demo", saved_profile: true, reload_restored: true, inference_requests: inference.length, kernel_traversed: false }), contentType: "application/json" });
 });
 
+test("Remember me reviews explicit suggestions and persists local controls", async ({ page }, info) => {
+  const sentence = "Prefer small test fixtures.";
+  await open(page);
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill(`Remember: ${sentence}`);
+  await composer.press("Enter");
+  const preview = page.getByRole("region", { name: "Memory preview", exact: true });
+  await expect(preview.getByText(sentence, { exact: true })).toBeVisible();
+  await preview.getByRole("button", { name: "Save memory", exact: true }).click();
+  await expect(page.getByText("Saved to Remember me.", { exact: true })).toBeVisible();
+
+  async function memorySettings() {
+    const dialog = await settings(page);
+    await dialog.getByRole("tab", { name: "Remember me", exact: true }).click();
+    return dialog.getByRole("tabpanel", { name: "Remember me", exact: true });
+  }
+  const memory = await memorySettings();
+  const enabled = memory.getByRole("checkbox", { name: "Use saved memory in model requests" });
+  await expect(memory.getByRole("article").filter({ hasText: sentence })).toBeVisible();
+  await expect(enabled).not.toBeChecked();
+  await enabled.click();
+  await expect(enabled).toBeChecked();
+  await page.screenshot({ path: info.outputPath("remember-me-source.png"), animations: "disabled" });
+  await closeSettings(page);
+  await page.reload();
+  await expect(page.getByRole("region", { name: "APEIR Studio", exact: true })).toBeVisible();
+  const reopened = await memorySettings();
+  const entry = reopened.getByRole("article").filter({ hasText: sentence });
+  await expect(reopened.getByRole("checkbox", { name: "Use saved memory in model requests" })).toBeChecked();
+  await entry.getByRole("button", { name: "Remove", exact: true }).click();
+  await entry.getByRole("button", { name: "Confirm removal", exact: true }).click();
+  await expect(entry).toHaveCount(0);
+  await expect(reopened.getByText("No matching memories", { exact: true })).toBeVisible();
+  const restored = reopened.getByRole("checkbox", { name: "Use saved memory in model requests" });
+  await restored.click();
+  await expect(restored).not.toBeChecked();
+});
+
 test("Quick model connection stores only the credential reference in the real Runtime", async ({ page }) => {
   const secret = "fixture-only-quick-model-key";
   const requests: Array<{ path: string; body: string }> = [];

@@ -1,25 +1,29 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useState } from "react";
 import { useTheme } from "../theme";
 import { resetUIState } from "../lib/migration";
+import { MemorySettings } from "./MemorySettings";
 import { CredentialSettings } from "./CredentialSettings";
+import { useRuntimeConfigVersion } from "../store";
 import { getRuntimeConfigVersion } from "../lib/api";
 import type { NativeCredentialNotice } from "../lib/nativeRuntime";
 import "./SettingsPage.css";
 const DeveloperPlatform = lazy(() => import("./DeveloperPlatform").then(module => ({ default: module.DeveloperPlatform })));
 
 /** One settings page; hiding it never discards an unfinished form. */
-export function SettingsPage({ onOpenModels, onOpenLayouts, onOpenApprovals, onClose, onDraftChange, hasOtherDrafts, hasProtectedChanges, initialSection = "general", initialModelSection = "models", notice = "", preferredCredential, onCredentialStored, onSectionChange, onCredentialBusyChange, credentialRequest, credentialBusy: pendingCredential = false }: {
+export function SettingsPage({ onOpenModels, onOpenLayouts, onOpenApprovals, onClose, onDraftChange, hasOtherDrafts, hasProtectedChanges, initialSection = "general", initialModelSection = "models", notice = "", preferredCredential, onCredentialStored, onSectionChange, onCredentialBusyChange, credentialRequest, credentialBusy: pendingCredential = false, visible = true }: {
   onOpenModels?: () => void; onOpenLayouts?: () => void; onClose?: () => void;
   onDraftChange?: (dirty: boolean) => void; hasOtherDrafts?: () => boolean; hasProtectedChanges?: () => boolean;
-  initialSection?: "general" | "models" | "advanced";
-  onSectionChange?: (section: "general" | "models" | "advanced", modelSection: "models" | "credentials") => void;
+  initialSection?: "general" | "models" | "memory" | "advanced";
+  onSectionChange?: (section: "general" | "models" | "memory" | "advanced", modelSection: "models" | "credentials") => void;
   onCredentialBusyChange?: (busy: boolean) => void;
   credentialBusy?: boolean;
+  visible?: boolean;
   credentialRequest?: { requestId: string; credentialProviderId?: string };
   initialModelSection?: "models" | "credentials"; onOpenApprovals?: () => void;
   preferredCredential?: NativeCredentialNotice | null; onCredentialStored?: (notice: NativeCredentialNotice) => void;
   notice?: string;
 }) {
+  const connectionVersion = useRuntimeConfigVersion();
   const { locale, setLocale, mode, setMode } = useTheme();
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
   const [section, setSection] = useState(initialSection);
@@ -34,6 +38,8 @@ export function SettingsPage({ onOpenModels, onOpenLayouts, onOpenApprovals, onC
   const [message, setMessage] = useState("");
   const [credentialDraft, setCredentialDraft] = useState(false);
   const [modelDraft, setModelDraft] = useState(false);
+  const [memoryDraft, setMemoryDraft] = useState(false);
+  const [memoryVisited, setMemoryVisited] = useState(initialSection === "memory");
   const [localCredentialBusy, setCredentialBusy] = useState(false);
   const credentialBusy = pendingCredential || localCredentialBusy;
   const credentialOperation = useCallback((busy: boolean) => { setCredentialBusy(busy); onCredentialBusyChange?.(busy); }, [onCredentialBusyChange]);
@@ -41,13 +47,14 @@ export function SettingsPage({ onOpenModels, onOpenLayouts, onOpenApprovals, onC
   // It contains no credential values, grants or Runtime identities.
   useEffect(() => {
     setSection(initialSection); setModelSection(initialModelSection);
+    if (initialSection === "memory") setMemoryVisited(true);
     if (initialSection === "models") {
       if (initialModelSection === "models") setModelsVisited(true); else setCredentialsVisited(true);
     }
   }, [initialSection, initialModelSection]);
   const protect = useCallback((value: boolean) => { setCredentialDraft(value); }, []);
   const protectModel = useCallback((value: boolean) => { setModelDraft(value); }, []);
-  useEffect(() => { onDraftChange?.(credentialDraft || modelDraft); }, [credentialDraft, modelDraft, onDraftChange]);
+  useEffect(() => { onDraftChange?.(credentialDraft || modelDraft || memoryDraft); }, [credentialDraft, modelDraft, memoryDraft, onDraftChange]);
   useEffect(() => () => onDraftChange?.(false), [onDraftChange]);
   const credential = preferredCredential || recentCredential;
   const currentCredential = credential?.version === getRuntimeConfigVersion() ? credential : null;
@@ -71,6 +78,7 @@ export function SettingsPage({ onOpenModels, onOpenLayouts, onOpenApprovals, onC
   };
   const navigate = (next: typeof section) => {
     setSection(next); onSectionChange?.(next, modelSection);
+    if (next === "memory") setMemoryVisited(true);
     if (next === "models") { if (modelSection === "models") setModelsVisited(true); else setCredentialsVisited(true); }
   };
   const id = useId();
@@ -78,6 +86,7 @@ export function SettingsPage({ onOpenModels, onOpenLayouts, onOpenApprovals, onC
   const sections = [
     { id: "general", en: "General", zh: "通用" },
     { id: "models", en: "Models & credentials", zh: "模型与凭据" },
+    { id: "memory", en: "Remember me", zh: "记住我" },
     { id: "advanced", en: "Advanced", zh: "高级" },
   ] as const;
   return <section className="app-settings" aria-label={t("Application settings", "应用设置")}>
@@ -132,11 +141,14 @@ export function SettingsPage({ onOpenModels, onOpenLayouts, onOpenApprovals, onC
             {credentialsVisited && (!pendingCredential || localCredentialBusy) && <CredentialSettings locale={locale} initialProviderId={requestedKeyProvider} connectProviderId={requestedKeyProvider} onDraftChange={protect} hasOtherDrafts={() => modelDraft || !!hasOtherDrafts?.()} onStored={credentialStored} onBusyChange={credentialOperation} />}
           </div>
         </section>
+        <section role="tabpanel" id={`${id}-memory-body`} aria-labelledby={`${id}-memory`} hidden={section !== "memory"}>
+          {memoryVisited && <MemorySettings key={connectionVersion} active={visible && section === "memory"} locale={locale} onDraftChange={setMemoryDraft} />}
+        </section>
         <section role="tabpanel" id={`${id}-advanced-body`} aria-labelledby={`${id}-advanced`} hidden={section !== "advanced"}>
           <h3>{t("Advanced", "高级")}</h3>
           <label className="app-settings-row"><span>{t("Developer mode", "开发者模式")}</span><input type="checkbox" checked={developer} onChange={event => update(() => { const enabled = event.target.checked; localStorage.setItem("nous_developer_mode", enabled ? "1" : "0"); setDeveloper(enabled); })} /></label>
-          <div className="app-settings-row"><span>{t("Reset cached interface state", "重置界面缓存")}<small>{t("Workspace files, credentials and Runtime history are retained.", "保留工作区文件、凭据和运行历史。")}</small></span><button disabled={credentialDraft || modelDraft || hasProtectedChanges?.()} onClick={() => {
-            if (credentialDraft || modelDraft || hasProtectedChanges?.()) return;
+          <div className="app-settings-row"><span>{t("Reset cached interface state", "重置界面缓存")}<small>{t("Workspace files, credentials and Runtime history are retained.", "保留工作区文件、凭据和运行历史。")}</small></span><button disabled={credentialDraft || modelDraft || memoryDraft || hasProtectedChanges?.()} onClick={() => {
+            if (credentialDraft || modelDraft || memoryDraft || hasProtectedChanges?.()) return;
             if (window.confirm(t("Reset interface layouts and reload?", "重置界面布局并重新载入？"))) { resetUIState(); window.location.reload(); }
           }}>{t("Reset…", "重置…")}</button></div>
         </section>

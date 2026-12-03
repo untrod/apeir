@@ -21,7 +21,7 @@ import {
   fetchConversation,
   fetchRunEvents,
   getConfig,
-  runPrompt,
+  runPrompt, savedMemoryRequest, type MemorySuggestion,
   subscribeRunEvents,
 } from "../lib/api";
 import {
@@ -276,6 +276,14 @@ function ChatSession({
     id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; providerId?: string; runtimeStatus?: string; cards?: RuntimeEventEnvelope[];
   }>>([]);
   const [loading, setLoading] = useState(false);
+  const [temporaryMemory, setTemporaryMemory] = useState(false);
+  const [memorySuggestion, setMemorySuggestion] = useState<MemorySuggestion | null>(null);
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const [composerDraft, setComposerDraft] = useState(false);
+  const [memoryNotice, setMemoryNotice] = useState("");
+  const hasDraft = composerDraft || memorySuggestion !== null;
+  useEffect(() => { onDraftChange?.(hasDraft); }, [hasDraft, onDraftChange]);
+  useEffect(() => () => onDraftChange?.(false), [onDraftChange]);
   const [streaming, setStreaming] = useState(false);
   const [liveEvents, setLiveEvents] = useState<RuntimeEventEnvelope[]>([]);
   const [activeRunId, setActiveRunId] = useState("");
@@ -336,6 +344,7 @@ function ChatSession({
       .then((conversation) => {
         if (cancelled || !currentView()) return;
         const { messages: history, ...summary } = conversation;
+        if (summary.temporary_memory) setTemporaryMemory(true);
         entityStore.upsertConversations([summary]);
         entityStore.upsertMessages(history || []);
         setLocalMessages([]);
@@ -428,8 +437,16 @@ function ChatSession({
         controller.signal,
         requestId,
         workspaceFile ? [{ path: workspaceFile.path, sha256: workspaceFile.sha256 }] : undefined,
+        ...(temporaryMemory ? [true] as const : []),
       );
       if (!isCurrent()) return;
+      if (result.status === "memory_suggestion" && result.data?.memory_suggestion) {
+        setLocalMessages(prev => prev.filter(item => item.id !== userMsg.id));
+        setActiveRunId("");
+        setMemoryNotice("");
+        setMemorySuggestion(result.data.memory_suggestion);
+        return;
+      }
       const failed = result.status === "failed" || result.status === "selected_input_rejected";
       const content = failed ? describeRuntimeFailure(result.message || "", locale) : result.message || (locale === "zh" ? "运行已结束，未返回正文。" : "Runtime completed without a text response.");
       const traceId = result?.trace_id;
@@ -481,7 +498,24 @@ function ChatSession({
         }
       }
     }
-  }, [conversationId, onConversationCreated, workspaceFile, readOnly, onProposalCreated, currentView, activeRunId, recordStoppedWait, locale]);
+  }, [conversationId, onConversationCreated, workspaceFile, readOnly, onProposalCreated, currentView, activeRunId, recordStoppedWait, locale, temporaryMemory]);
+
+  async function saveSuggestedMemory() {
+    if (!currentView() || !memorySuggestion || memoryBusy) return;
+    setMemoryBusy(true); setMemoryNotice("");
+    try {
+      await savedMemoryRequest({
+        action: "save", ...memorySuggestion, scope: "personal", pinned: false,
+      });
+      if (!currentView()) return;
+      setMemorySuggestion(null);
+      setMemoryNotice(t("Saved to Remember me.", "已保存到「记住我」。"));
+    } catch (cause) {
+      if (currentView()) setMemoryNotice(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (currentView()) setMemoryBusy(false);
+    }
+  }
 
   const handleStop = useCallback(() => {
     if (!currentView() || !abortRef.current || abortRef.current.signal.aborted) return;
@@ -500,6 +534,11 @@ function ChatSession({
         background: colors.surface, display: "flex", alignItems: "center", gap: space.md,
       }}>
         <h1 style={{ fontSize: typo.lg, fontWeight: typo.semibold, color: colors.text, margin: 0 }}>APEIR</h1>
+        {(!conversationId || temporaryMemory) &&
+          <label style={{ fontSize: typo.xs, color: colors.textSecondary }} title={t("This conversation still appears in history.", "对话仍会保存在会话历史中。")}>
+            <input type="checkbox" checked={temporaryMemory} disabled={loading || !!conversationId} onChange={event => setTemporaryMemory(event.target.checked)} />
+            {t("Skip saved memory", "不使用长期记忆")}
+          </label>}
         {readOnly && <span style={{ fontSize: typo.xs, color: colors.textSecondary }}>{t("Read-only collaboration", "只读协作")}</span>}
         {needsModel && !loading && allMessages.length > 0 && onOpenPanel &&
           <button style={btnSecondary} onClick={() => onOpenPanel("models")}>{t("Connect a model", "连接模型")}</button>}
@@ -562,13 +601,20 @@ function ChatSession({
 
       </div>
 
+      {memorySuggestion && <section aria-label={t("Memory preview", "记忆预览")} style={{ borderTop: `1px solid ${colors.borderLight}`, padding: space.md, overflowWrap: "anywhere" }}>
+        <strong>{t("Save this memory?", "保存这条记忆？")}</strong>
+        <p>{memorySuggestion.content}</p>
+        <button style={btnSecondary} onClick={() => void saveSuggestedMemory()} disabled={memoryBusy}>{t("Save memory", "保存记忆")}</button>{" "}
+        <button style={btnSecondary} disabled={memoryBusy} onClick={() => { setMemorySuggestion(null); setMemoryNotice(""); }}>{t("Discard", "放弃")}</button>
+      </section>}
+      {memoryNotice && <p role="status" style={{ paddingInline: space.md }}>{memoryNotice}</p>}
       {/* Composer */}
       <Composer
         locale={locale}
-        onDraftChange={onDraftChange}
+        onDraftChange={setComposerDraft}
         onSend={handleSend}
         onStop={handleStop}
-        disabled={loading && !streaming}
+        disabled={(loading && !streaming) || !!memorySuggestion}
         streaming={streaming}
         stopLabel={t("Stop waiting", "停止等待")}
         models={models}
