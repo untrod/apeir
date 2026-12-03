@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, is_dataclass
 from typing import Any
 
+from nous_runtime.context.explain import explain_model_input, recorded_file_read
 from nous_runtime.model_runtime.facade import (
     GatewayExecutionContext,
     GatewayOperation,
@@ -446,14 +447,15 @@ class GatewayChatHandler:
             )
 
             def invoke() -> GatewayResponse:
-                from nous_runtime.context.explain import explain_model_input
-
                 emit(
                     "model.invocation.started",
                     {
                         "agent_id": "nous.workspace-agent" if tools else "nous.chat",
                         "iteration": iteration + 1,
                         "operation": "chat",
+                        "requested_model_id": next(
+                            iter(gateway_request.preferred_models), ""
+                        ),
                         "selected_input": selected_reader.provenance()
                         if selected_reader is not None
                         else [],
@@ -598,6 +600,7 @@ class GatewayChatHandler:
                         "approval_request_id": str(
                             result.get("approval_request_id") or ""
                         ),
+                        **recorded_file_read(name, result),
                         "error": str(result.get("error") or "")[:500],
                         "agent_invocation_id": str(
                             tool_invocation.get("invocation_id") or ""

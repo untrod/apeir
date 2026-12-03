@@ -14,43 +14,99 @@ export interface RuntimeActivitySummary {
   tokens: number | null;
 }
 
-export function runtimeActivityLabel(event: ActivityEvent): string {
+type ActivityLocale = "en" | "zh";
+
+const textField = (value: unknown) => typeof value === "string" ? value.slice(0, 240) : "";
+const record = (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+export function runtimeActivityLabel(event: ActivityEvent, locale: ActivityLocale = "en"): string {
+  const t = (en: string, zh: string) => locale === "zh" ? zh : en;
   const payload = event.payload || {};
+  const tool = textField(payload.tool) || t("Tool", "工具");
+  const model = textField(payload.model_id) || t("Model", "模型");
+  const iteration = typeof payload.iteration === "number" && payload.iteration > 0 ? payload.iteration : null;
+  const turn = iteration ? t(` · iteration ${iteration}`, ` · 第 ${iteration} 轮`) : "";
+  const path = textField(payload.path);
+  const started = (name: string) => t(`Using ${name}`, `正在调用 ${name}`);
+  const result = () => {
+    const skill = textField(payload.skill_id);
+    if (payload.ok === true && tool === "skill_load" && skill) {
+      return t(`Loaded skill ${skill}`, `已载入技能 ${skill}`);
+    }
+    if (payload.ok === true && tool === "read_file" && path) {
+      const start = payload.start_line, end = payload.end_line;
+      const range = typeof start === "number" && typeof end === "number" && start > 0 && end >= start
+        ? t(` · lines ${start}–${end}`, ` · 第 ${start}–${end} 行`) : "";
+      return t(`Read ${path}`, `已读取 ${path}`) + range;
+    }
+    if (textField(payload.approval_request_id)) return t(`${tool} needs approval`, `${tool} 等待审批`);
+    return tool + " " + (payload.ok === true ? t("completed", "已完成") : payload.ok === false ? t("failed", "失败") : "UNKNOWN");
+  };
   switch (event.event_type) {
-    case "intent.resolved": return "Understood the request";
-    case "plan.created": return "Prepared the execution plan";
-    case "collaboration.started": return `Scheduled ${Number(payload.lane_count || 0)} work lanes`;
-    case "manager.completed": return "Manager prepared the delivery contract";
-    case "model.lane.started": return `${String(payload.lane_id || "Worker")} started`;
-    case "model.lane.completed": return `${String(payload.lane_id || "Worker")} completed`;
-    case "model.invocation.started": return `Model iteration ${Number(payload.iteration || 0)} running`;
-    case "model.invocation.completed": return `${String(payload.model_id || "Model")} · iteration ${Number(payload.iteration || 0)} completed`;
-    case "model.invocation.failed": return `${String(payload.model_id || "Model")} · iteration ${Number(payload.iteration || 0)} failed`;
-    case "execution.budget.configured": return `Execution budget: ${Number(payload.max_model_iterations || 0)} iterations`;
-    case "tool.started": return `Using ${String(payload.tool || "workspace tool")}`;
-    case "tool.completed": return `${String(payload.tool || "Tool")} ${payload.ok === true ? "completed" : payload.ok === false ? "failed" : "UNKNOWN"}`;
-    case "artifact.created": return `Created ${String(payload.path || payload.artifact_id || "artifact")}`;
-    case "review.started": return "Reviewer checking the result";
-    case "review.completed": return payload.approved === false ? "Review found gaps" : "Review completed";
-    case "verification.completed": return payload.accepted === true ? "Verification passed" : payload.accepted === false ? "Verification needs attention" : "Verification UNKNOWN";
-    case "approval.requested": return "Waiting for approval";
-    case "work.model.invalid": return "Model response needs review · task paused";
-    case "run.failed": return "Run failed";
-    case "run.cancelled": return "Run cancelled";
-    default: return String(event.event_type || "Working");
+    case "runtime.request.received":
+    case "work.received": return t("Request received", "收到任务");
+    case "run.started": return t("Execution started", "开始执行");
+    case "work.analysis": return t("Checking task requirements", "正在核对任务要求");
+    case "intent.resolved": return t("Understood the request", "已识别任务意图");
+    case "work.plan.created":
+    case "plan.created": return t("Plan ready", "计划已就绪");
+    case "work.plan.updated": return t("Plan updated", "已更新计划");
+    case "collaboration.started": return t("Coordinating workers", "正在协调执行分支");
+    case "manager.completed": return t("Delivery requirements prepared", "已整理交付要求");
+    case "model.lane.started": return t("Worker started", "执行分支已启动");
+    case "model.lane.completed": return t("Worker finished", "执行分支已结束");
+    case "model.invocation.started": {
+      const selected = textField(payload.requested_model_id);
+      const input = record(payload.input_manifest);
+      const messages = typeof input.message_count === "number" && Number.isSafeInteger(input.message_count) && input.message_count > 0
+        ? t(` · ${input.message_count} input messages`, ` · ${input.message_count} 条输入消息`) : "";
+      return (selected ? t(`Requesting ${selected}`, `正在请求 ${selected}`) : t("Requesting model", "正在请求模型")) + turn + messages;
+    }
+    case "model.invocation.completed": return model + turn + t(" completed", " 已返回");
+    case "model.invocation.failed": return model + turn + t(" failed", " 调用失败");
+    case "context.input.dispatched": return t("Selected context dispatched", "选定上下文已发出");
+    case "context.input.rejected": return t("Selected context blocked", "选定上下文被拦截");
+    case "context.loaded": {
+      const count = payload.item_count;
+      if (payload.status === "budget_exceeded") return t("Context exceeds the input budget", "上下文超出输入预算");
+      return payload.delivery_status === "loaded" && typeof count === "number" && Number.isSafeInteger(count) && count > 0
+        ? t(`Prepared ${count} context items`, `已准备 ${count} 项上下文`) : "";
+    }
+    case "tool.started": return started(tool);
+    case "work.action.dispatched": return started(textField(record(payload.action).tool) || tool);
+    case "tool.completed":
+    case "work.observing": return result();
+    case "work.evidence.reused": return t("Reused an earlier file read", "复用此前的文件读取记录") + (path ? ` · ${path}` : "");
+    case "artifact.created": return t("Created ", "已生成 ") + (path || textField(payload.artifact_id) || t("artifact", "产物"));
+    case "work.verifying":
+    case "review.started": return t("Checking the result", "正在核验结果");
+    case "review.completed": return payload.approved === false ? t("Review found gaps", "核查发现遗漏") : t("Review completed", "核查已结束");
+    case "verification.completed": return payload.accepted === true ? t("Verification passed", "核验通过") : payload.accepted === false ? t("Verification needs attention", "核验需处理") : t("Verification UNKNOWN", "核验结果未知");
+    case "work.waiting_approval":
+    case "run.waiting_approval":
+    case "approval.required":
+    case "approval.requested": return t("Waiting for approval", "等你审批");
+    case "work.approval.granted": return t("Approval granted", "审批已通过");
+    case "work.waiting_user": return t("Waiting for your input", "等你补充信息");
+    case "work.resumed": return t("Original work resumed", "已恢复原任务");
+    case "work.proposal.reconciled": return record(payload.verification).verdict === "MATCH" ? t("Reviewed changes matched the files", "文件与已审查的修改一致") : t("Original proposal checked", "已核对原提案");
+    case "work.model.invalid": return t("Model response needs review · task paused", "模型响应需检查 · 任务已暂停");
+    case "work.recovery.required": return t("Outcome uncertain · review original work", "结果不确定 · 请核对原任务");
+    case "work.blocked": return t("Work blocked", "任务受阻");
+    case "work.completed": return t("Work completed", "任务已完成");
+    case "run.completed": return payload.status === "confirmation_required" ? t("Waiting for confirmation", "等你确认") : t("Run completed", "运行结束");
+    case "run.failed":
+      if (payload.status === "ask_approval") return t("Approval required", "需要审批");
+      if (payload.status === "deny") return t("Execution denied", "执行未获授权");
+      return t("Run failed", "运行失败");
+    case "run.cancelled": return t("Run cancelled", "运行已取消");
+    default: return "";
   }
 }
 
-export function summarizeRuntimeActivity(events: ActivityEvent[]): RuntimeActivitySummary {
-  const visibleTypes = new Set([
-    "intent.resolved", "plan.created", "collaboration.started", "manager.completed",
-    "model.lane.started", "model.lane.completed", "model.invocation.started",
-    "model.invocation.completed", "model.invocation.failed", "execution.budget.configured", "tool.started", "tool.completed", "artifact.created",
-    "review.started", "review.completed", "verification.completed",
-    "approval.requested", "work.model.invalid", "run.failed", "run.cancelled",
-  ]);
-  const visible = events.filter((event) => visibleTypes.has(String(event.event_type || "")));
-  const recent = visible.slice(-6).map(runtimeActivityLabel);
+export function summarizeRuntimeActivity(events: ActivityEvent[], locale: ActivityLocale = "en"): RuntimeActivitySummary {
+  const labels = events.map(event => runtimeActivityLabel(event, locale)).filter(Boolean);
+  const recent = labels.filter((label, index) => label !== labels[index - 1]).slice(-6);
   let iteration = 0;
   let completedTools = 0;
   let failedTools = 0;
@@ -61,8 +117,9 @@ export function summarizeRuntimeActivity(events: ActivityEvent[]): RuntimeActivi
   let unknownUsage = false;
   for (const event of events) {
     const payload = event.payload || {};
-    iteration = Math.max(iteration, Number(payload.iteration || 0));
-    if (event.event_type === "tool.completed") {
+    if (typeof payload.iteration === "number" && Number.isSafeInteger(payload.iteration)) iteration = Math.max(iteration, payload.iteration);
+    if (event.event_type === "tool.completed" || event.event_type === "work.observing") {
+      if (payload.approval_request_id) continue;
       if (payload.ok === true) completedTools += 1;
       else if (payload.ok === false) failedTools += 1;
       else unknownTools += 1;
@@ -79,7 +136,7 @@ export function summarizeRuntimeActivity(events: ActivityEvent[]): RuntimeActivi
     }
   }
   return {
-    current: recent[recent.length - 1] || "Understanding the request",
+    current: recent[recent.length - 1] || "",
     recent,
     iteration,
     completedTools,

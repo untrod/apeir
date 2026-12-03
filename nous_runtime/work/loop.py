@@ -12,6 +12,8 @@ from nous_runtime.agent.execution_state import (
     AgentExecutionState,
     InvocationStatus,
 )
+from nous_runtime.context.explain import recorded_file_read
+from nous_runtime.core.redaction import redact_sensitive_text
 from nous_runtime.events import RunState
 from nous_runtime.planner.plan import PlanStatus, TaskStatus
 from nous_runtime.work.models import (
@@ -1025,12 +1027,15 @@ class AgentLoop:
                     snapshot.loaded_tools[tool_id] = dict(item)
             while len(snapshot.loaded_tools) > 64:
                 snapshot.loaded_tools.pop(next(iter(snapshot.loaded_tools)))
+        loaded_skill_id = ""
         if decision.tool_name == "skill_load" and ok:
             skill = normalized.get("skill")
             if isinstance(skill, Mapping):
                 skill_id = str(skill.get("skill_id") or "")
                 if skill_id:
                     snapshot.loaded_skills[skill_id] = dict(skill)
+                    if re.fullmatch(r"[A-Za-z0-9._:/-]{1,160}", skill_id):
+                        loaded_skill_id = redact_sensitive_text(skill_id)
             while len(snapshot.loaded_skills) > 16:
                 snapshot.loaded_skills.pop(next(iter(snapshot.loaded_skills)))
         snapshot.action_sequence += 1
@@ -1177,6 +1182,8 @@ class AgentLoop:
                 "tool": decision.tool_name,
                 "step_id": step_id,
                 "ok": ok,
+                **(recorded_file_read(decision.tool_name, normalized) if ok else {}),
+                **({"skill_id": loaded_skill_id} if loaded_skill_id else {}),
                 "error": str(normalized.get("error") or "")[:500],
             },
         )

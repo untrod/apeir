@@ -38,6 +38,25 @@ describe("runtime activity summary", () => {
     expect(summarizeRuntimeActivity([...events, { event_type: "approval.requested", payload: {} }]).current).toBe("Waiting for approval");
     expect(summarizeRuntimeActivity([...events, { event_type: "work.model.invalid", payload: { reason: "untrusted response" } }]).current).toBe("Model response needs review · task paused");
   });
+  it("shows localized Work actions, confirmed reads, and approval without exposing arguments", () => {
+    const request = { event_type: "model.invocation.started", payload: { requested_model_id: "deepseek/flash", iteration: 1, input_manifest: { message_count: 3 } } };
+    const call = { event_type: "work.action.dispatched", payload: { action: { tool: "read_file", arguments: { path: "fake-private-path" } } } };
+    const read = { event_type: "work.observing", payload: { tool: "read_file", ok: true, path: "src/main.py", start_line: 4, end_line: 8 } };
+    const pending = { event_type: "tool.completed", payload: { tool: "propose_files", ok: false, approval_request_id: "original-approval" } };
+    const approval = { event_type: "work.waiting_approval" };
+    const summary = summarizeRuntimeActivity([request, call, read, pending, approval, approval], "zh");
+    expect(summary.recent).toEqual([
+      "正在请求 deepseek/flash · 第 1 轮 · 3 条输入消息",
+      "正在调用 read_file",
+      "已读取 src/main.py · 第 4–8 行",
+      "propose_files 等待审批",
+      "等你审批",
+    ]);
+    expect(summary.completedTools).toBe(1);
+    expect(summary.failedTools).toBe(0);
+    expect(runtimeActivityLabel({ ...read, payload: { ...read.payload, ok: false } }, "zh")).toBe("read_file 失败");
+    expect(runtimeActivityLabel({ event_type: "work.observing", payload: { tool: "skill_load", ok: true, skill_id: "python-review" } }, "zh")).toBe("已载入技能 python-review");
+  });
   it("keeps absent or explicitly unknown usage unknown and does not double count lane events", () => {
     expect(summarizeRuntimeActivity([]).tokens).toBeNull();
     expect(summarizeRuntimeActivity([{ event_type: "model.invocation.completed", payload: {} }]).tokens).toBeNull();

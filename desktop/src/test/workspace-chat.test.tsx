@@ -306,12 +306,12 @@ describe("workspace collaboration through the existing Chat Runtime", () => {
     expect(vi.mocked(runPrompt).mock.calls[0][4]?.aborted).toBe(true);
     expect(oldClose).toHaveBeenCalled();
     await act(async () => { finishOld({ conversation_id: "", status: "completed", message: "Superseded reply" }); });
-    expect(screen.getByText("Running", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText("Live activity", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText("Superseded reply")).not.toBeInTheDocument();
     expect(newClose).not.toHaveBeenCalled();
     await act(async () => { finishNew({ conversation_id: "", status: "completed", message: "Current reply" }); });
     expect(await screen.findByText("Current reply")).toBeInTheDocument();
-    expect(screen.queryByText("Running", { exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByText("Live activity", { exact: true })).not.toBeInTheDocument();
     expect(newClose).toHaveBeenCalledTimes(1);
     expect(runPrompt).toHaveBeenCalledTimes(2);
   });

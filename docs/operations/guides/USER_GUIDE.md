@@ -219,12 +219,15 @@ opens a port or silently switches to a cloud Provider.
 “正在处理”表示请求状态，不是对模型内部推理过程的转录。
 事件断线不代表执行已停止；模型回复成功也不代表设备效果已验证。
 
-Chat reads recorded Run events while a request is active (500 ms polling plus
-request latency). Its activity card shows model iterations, tool names,
-approval waits, artifacts and recorded failures. The latest activity remains
-visible after the response until the next request or view change. Tasks,
-Inspector and Evidence provide the underlying records. Tool completion is
-distinct from independent verification; missing outcomes stay UNKNOWN.
+While Chat is waiting for a reply, **Live activity** shows the latest recorded
+step and its recent history. Look there for the selected model, tool calls,
+workspace files actually read, and requests waiting for approval. A read shows
+the saved file path and available line range. **Inspect model input** shows what
+was prepared for a model call. APEIR reads Run events every 500 ms plus request
+latency. Incremental answer text is unavailable on the current Kernel path.
+
+对话中的 **实时动态** 会显示模型调用、工具、已读取的文件和行号，以及等待审批的任务。
+打开 **检查模型输入** 可以查看该轮输入的来源记录。
 
 Expand **Activity details** for recorded Provider/model identities, tool names,
 Capability, scope and original invocation/approval/receipt references. Only
