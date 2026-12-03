@@ -17,7 +17,7 @@ export {
   useArtifacts, useArtifact,
   useVerifications, useVerification,
   useNodes, useNode, useOnlineNodes, usePrimaryNode,
-  useModels, useModel,
+  useModels, useModel, useModelCatalogStatus,
   useEvidence,
   useUsage, useCostSummary,
   useRuntimeConfigVersion,

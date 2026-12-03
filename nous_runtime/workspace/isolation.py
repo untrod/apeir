@@ -5,7 +5,7 @@ from __future__ import annotations
 import stat
 import os
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePath
 
 _POSIX_SAFE_OPEN_AVAILABLE = (
     os.open in os.supports_dir_fd
@@ -270,6 +270,18 @@ def read_workspace_bytes(
         return bytes(data)
 
 
+def is_runtime_private_path(relative: PurePath) -> bool:
+    parts = tuple(part.casefold() for part in relative.parts)
+    if any(part in {".nous", ".apeir", ".git"} for part in parts):
+        return True
+    # Legacy Runtime stores are still opened at the workspace root.
+    return len(parts) == 1 and any(
+        parts[0] == name + suffix
+        for name in ("evaluation.db", "experience.db")
+        for suffix in ("", "-wal", "-shm", "-journal")
+    )
+
+
 def normalize_workspace_path(
     workspace_path: str,
     candidate_path: str,
@@ -291,11 +303,14 @@ def normalize_workspace_path(
         relative = resolved.relative_to(workspace)
     except ValueError as exc:
         raise PermissionError(f"path escapes workspace: {candidate_path}") from exc
-    if protect_runtime_state and any(
-        part.casefold() in {".nous", ".git"} for part in relative.parts
-    ):
-        raise PermissionError("Runtime-private paths are not ordinary workspace data.")
     if protect_runtime_state:
+        if is_runtime_private_path(relative) or (
+            candidate.is_relative_to(workspace)
+            and is_runtime_private_path(candidate.relative_to(workspace))
+        ):
+            raise PermissionError(
+                "Runtime-private paths are not ordinary workspace data."
+            )
         try:
             info = resolved.stat()
         except FileNotFoundError:

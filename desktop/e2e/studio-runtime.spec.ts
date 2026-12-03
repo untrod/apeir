@@ -510,7 +510,12 @@ test("Chat stops waiting without claiming backend cancellation or resubmitting t
     submissions += 1; original = String(route.request().postDataJSON().request_id || "");
     try {
       // Hold an actual model-disabled Runtime response, not a fabricated reply.
-      const response = await route.fetch(); received(); await held;
+      const response = await route.fetch();
+      const reply = await response.json();
+      expect(reply.data.status).toBe("failed");
+      expect(reply.data.model_id).toBe("");
+      expect(reply.data.message).toMatch(/no configured model|no model route/i);
+      received(); await held;
       try { await route.fulfill({ response }); } catch (error) { if (!stopped) throw error; }
     } catch (error) { transportError = error; received(); }
     finally { settled(); }
@@ -520,6 +525,9 @@ test("Chat stops waiting without claiming backend cancellation or resubmitting t
     await chat.getByTitle("Send (Enter)", { exact: true }).click();
     await responseReceived;
     expect(transportError).toBeUndefined(); expect(original).toMatch(/^[0-9a-f-]{36}$/);
+    const liveActivity = chat.getByRole("region", { name: "Run activity", exact: true });
+    await expect(liveActivity.getByText("Live activity", { exact: true })).toBeVisible();
+    await expect(liveActivity.getByText("Activity details", { exact: true })).toBeVisible();
     const draft = chat.getByRole("textbox", { name: "Message", exact: true });
     await draft.fill("Keep this follow-up draft"); await draft.press("Enter");
     await expect(draft).toHaveValue("Keep this follow-up draft"); expect(submissions).toBe(1);
@@ -537,6 +545,8 @@ test("Chat stops waiting without claiming backend cancellation or resubmitting t
     const envelope = await response.json();
     expect(envelope.data.run_id).toBe(original);
     expect(envelope.data.events.length).toBeGreaterThan(0);
+    const history = chat.getByRole("region", { name: "Recorded execution activity", exact: true });
+    await expect(history.getByText("Activity details", { exact: true })).toBeVisible();
     expect(submissions).toBe(1);
     await expect(chat.getByRole("button", { name: "Stop waiting", exact: true })).toBeHidden();
     await writeFile(info.outputPath("chat-original-run-after-stop-source.json"), JSON.stringify({

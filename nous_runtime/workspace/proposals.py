@@ -39,7 +39,10 @@ from nous_runtime.workspace.workbench import (
     WorkbenchConflict,
     WorkbenchError,
 )
-from nous_runtime.workspace.isolation import read_workspace_bytes
+from nous_runtime.workspace.isolation import (
+    is_runtime_private_path,
+    read_workspace_bytes,
+)
 
 _WORKFLOW_ID = "workspace.proposal"
 _ACTION = "workspace.proposal.apply"
@@ -508,7 +511,7 @@ class WorkspaceProposalService:
             if (
                 pure.is_absolute()
                 or ".." in pure.parts
-                or any(part.casefold() in {".nous", ".git"} for part in pure.parts)
+                or is_runtime_private_path(pure)
                 or pure.as_posix() in {".", "workspace.json"}
             ):
                 raise WorkbenchError("Proposal manifest path is protected.")

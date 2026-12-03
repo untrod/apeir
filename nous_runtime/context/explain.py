@@ -24,6 +24,29 @@ from nous_runtime.context.token_estimator import estimate_tokens
 _log = logging.getLogger("nous.context.explain")
 
 
+def recorded_file_read(tool: str, result: Mapping[str, Any]) -> dict[str, Any]:
+    """Project only the workspace-relative locator and range of a confirmed read."""
+    if tool != "read_file" or result.get("ok") is not True:
+        return {}
+    path = result.get("path")
+    if (
+        not isinstance(path, str)
+        or not 0 < len(path) <= 1024
+        or any(
+            part in {"", ".", "..", ".nous", ".git"} for part in path.lower().split("/")
+        )
+        or any(char in path for char in ("\\", ":", "\x00", "\r", "\n"))
+    ):
+        return {}
+    from nous_runtime.core.redaction import redact_sensitive_text
+
+    metadata: dict[str, Any] = {"path": redact_sensitive_text(path)}
+    start, end = result.get("start_line"), result.get("end_line")
+    if type(start) is int and type(end) is int and 1 <= start <= end:
+        metadata.update(start_line=start, end_line=end)
+    return metadata
+
+
 def explain_model_input(
     messages: Sequence[Mapping[str, Any]],
     tools: Sequence[Mapping[str, Any]],

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import Mock
+
+import pytest
 from types import SimpleNamespace
 
 from nous_runtime.context.explain import explain_model_input
@@ -160,3 +163,39 @@ def test_conversation_api_preserves_canonical_run_binding_after_restart(
     assert message["run_id"] == "original-run"
     assert message["task_id"] == "original-task"
     assert message["trace_id"] == "different-trace"
+
+
+@pytest.mark.parametrize(
+    "status, expected",
+    [("ok", "actual/model"), ("waiting_approval", "actual/model"), ("failed", "")],
+)
+def test_chat_persists_runtime_model_identity_instead_of_requested_model(
+    tmp_path, status, expected
+):
+    from nous_runtime.chat import ChatRequest, ChatRuntime
+    from nous_runtime.control_plane.routes import _conversation_message_to_api
+
+    execution = {
+        "result": {
+            "gateway": {
+                "model_id": "actual/model",
+                "provider_id": "actual",
+                "error": {},
+            }
+        }
+    }
+    result = {"execution": execution}
+    runtime = Mock()
+    runtime.run.return_value = SimpleNamespace(
+        status=status,
+        result=result,
+        message="Example",
+        trace_id="trace",
+        to_dict=lambda: {"result": result},
+    )
+    chat = ChatRuntime(str(tmp_path), orchestrator=runtime)
+    sent = chat.send(ChatRequest("hello", "workspace", "user", model_id="preferred"))
+    restored = ChatRuntime(str(tmp_path), orchestrator=runtime)
+    message = restored.conversations.history(sent.conversation_id)[-1]
+    assert _conversation_message_to_api(message)["model_id"] == expected
+    assert sent.data.get("model_id", "") == expected

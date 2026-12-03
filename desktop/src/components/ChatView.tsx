@@ -12,7 +12,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { btnSecondary, colors, typo, radius, space, fadeIn } from "../design";
 import { entityStore } from "../store";
-import { useMessages, useActiveTasks, useModels, useNodes, useStoreHydrated, useRuntimeConfigVersion } from "../store";
+import { useMessages, useActiveTasks, useModelCatalogStatus, useModels, useNodes, useStoreHydrated, useRuntimeConfigVersion } from "../store";
 import type { RuntimeEventEnvelope, Conversation, Message as MessageType } from "../store";
 import {
   approvalAction,
@@ -42,7 +42,7 @@ import { ContextInspector } from "./ContextInspector";
 function MessageBubble({
   msg, onCardClick, onTraceClick, onContextClick, onActivityClick, locale = "en",
 }: {
-  msg: { id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; cards?: RuntimeEventEnvelope[] };
+  msg: { id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; providerId?: string; runtimeStatus?: string; cards?: RuntimeEventEnvelope[] };
   onCardClick: (event: RuntimeEventEnvelope) => void;
   onTraceClick: (traceId: string) => void;
   onContextClick: (runId: string) => void;
@@ -50,12 +50,12 @@ function MessageBubble({
   locale?: "en" | "zh";
 }) {
   const isUser = msg.role === "user";
-  const isSystem = msg.role === "system";
+  const isSystem = msg.role === "system" || ["failed", "selected_input_rejected", "ask_approval", "deny", "approval_control_required"].includes(msg.runtimeStatus || "");
 
   if (isSystem) {
     return (
       <div style={{ textAlign: "center", padding: `${space.sm} 0`, fontSize: msg.runId ? typo.sm : typo.xs, color: msg.runId ? colors.textSecondary : colors.textTertiary, overflowWrap: "anywhere" }}>
-        {msg.content}
+        {msg.runtimeStatus === "failed" ? describeRuntimeFailure(msg.content, locale) : msg.content}
         {msg.runId && <div style={{ marginTop: space.sm }}>
           <code>{msg.runId}</code>{" "}
           <button onClick={() => onActivityClick(msg.runId!)} style={btnSecondary}>{locale === "zh" ? "执行记录" : "Execution activity"}</button>
@@ -71,7 +71,8 @@ function MessageBubble({
       marginBottom: space.lg, ...fadeIn,
     }}>
       <div style={{ fontSize: typo.xs, fontWeight: typo.medium, color: colors.textTertiary, marginBottom: 4, paddingLeft: isUser ? 0 : space.sm, paddingRight: isUser ? space.sm : 0 }}>
-        {isUser ? "You" : "APEIR"}
+        {isUser ? locale === "zh" ? "你" : "You" : "APEIR"}
+        {msg.providerId && !isUser && !msg.modelId?.startsWith(msg.providerId + "/") && <span style={{ fontWeight: typo.normal }}>{" · "}{msg.providerId}</span>}
         {msg.modelId && !isUser && <span style={{ fontWeight: typo.normal }}>{" · "}{msg.modelId}</span>}
       </div>
       <div style={{
@@ -95,12 +96,12 @@ function MessageBubble({
       )}
 
       {msg.traceId && (
-        <div onClick={() => onTraceClick(msg.traceId!)} style={{ marginTop: 4, fontSize: typo.xs, color: colors.accent, cursor: "pointer", textDecoration: "underline", paddingLeft: space.sm }}>
-          View trace →
-        </div>
+        <button type="button" onClick={() => onTraceClick(msg.traceId!)} style={{ marginTop: 4, fontSize: typo.xs, color: colors.accent, cursor: "pointer", textDecoration: "underline", paddingLeft: space.sm, background: "none", border: 0 }}>
+          {locale === "zh" ? "查看调用详情" : "View trace →"}
+        </button>
       )}
-      {msg.runId && !isUser && <button onClick={() => onContextClick(msg.runId!)} style={{ ...btnSecondary, marginTop: space.sm }}>Inspect model input</button>}
-      {msg.runId && !isUser && <button onClick={() => onActivityClick(msg.runId!)} style={{ ...btnSecondary, marginTop: space.sm }}>Execution activity</button>}
+      {msg.runId && !isUser && <button onClick={() => onContextClick(msg.runId!)} style={{ ...btnSecondary, marginTop: space.sm }}>{locale === "zh" ? "检查模型输入" : "Inspect model input"}</button>}
+      {msg.runId && !isUser && <button onClick={() => onActivityClick(msg.runId!)} style={{ ...btnSecondary, marginTop: space.sm }}>{locale === "zh" ? "执行记录" : "Execution activity"}</button>}
     </div>
   );
 }
@@ -167,12 +168,15 @@ function ApprovalActions({ requestId }: { requestId: string }) {
 
 
 function RuntimeActivity({ runId, events, running, connection, locale = "en", inspect }: { runId: string; events: RuntimeEventEnvelope[]; running: boolean; connection: "connecting" | "live" | "reconnecting"; locale?: "en" | "zh"; inspect: () => void }) {
-  const summary = summarizeRuntimeActivity(events);
+  const summary = summarizeRuntimeActivity(events, locale);
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
-  const fields = ["provider_id", "model_id", "tool", "tool_call_id", "capability_id", "execution_scope", "agent_invocation_id", "usage_request_id", "receipt_id", "proposal_id", "approval_request_id"];
+  const fields = ["provider_id", "model_id", "requested_model_id", "tool", "tool_call_id", "capability_id", "execution_scope", "agent_invocation_id", "usage_request_id", "receipt_id", "proposal_id", "approval_request_id"];
+  const headline = summary.current || (running
+    ? t("One sec. Waiting for the first event…", "先等一拍，正在等第一条执行记录…")
+    : t("No recorded activity", "暂无执行记录"));
 
   return (
-    <div style={{
+    <section aria-label={t("Run activity", "任务动态")} style={{
       marginBottom: space.lg,
       padding: `${space.md} ${space.lg}`,
       border: `1px solid ${colors.border}`,
@@ -180,35 +184,33 @@ function RuntimeActivity({ runId, events, running, connection, locale = "en", in
       background: colors.surface,
       fontSize: typo.xs,
     }}>
-      <div style={{ display: "flex", alignItems: "center", gap: space.sm }}>
-        <span style={{ width: 7, height: 7, borderRadius: "50%", background: colors.accent, animation: running ? "nousPulse 1.5s infinite" : undefined, flexShrink: 0 }} />
-        <strong style={{ color: colors.text }}>{!running && events.length === 0 ? t("No recorded activity", "暂无执行记录") : summary.current}</strong>
-        <span style={{ flex: 1 }} />
-        <span style={{ color: colors.textTertiary, fontFamily: "monospace" }}>{runId.slice(0, 8)}</span>
+      <div style={{ color: colors.textSecondary, fontSize: typo.xs }}>{running ? t("Live activity", "实时动态") : t("Activity", "执行动态")}</div>
+      <div role={running ? "status" : undefined} style={{ display: "flex", alignItems: "baseline", gap: space.sm, marginTop: 4, overflowWrap: "anywhere" }}>
+        <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: colors.accent, flexShrink: 0 }} />
+        <strong style={{ color: colors.text }}>{headline}</strong>
       </div>
       {summary.recent.length > 1 && (
-        <div style={{ marginTop: space.sm, display: "grid", gap: 4, color: colors.textSecondary }}>
-          {summary.recent.slice(0, -1).map((label, index) => (
-            <div key={`${index}-${label}`}>· {label}</div>
+        <ol aria-label={t("Recent steps", "最近步骤")} style={{ margin: `${space.sm} 0 0 ${space.lg}`, paddingLeft: space.lg, display: "grid", gap: 4, color: colors.textSecondary, overflowWrap: "anywhere" }}>
+          {summary.recent.slice(0, -1).reverse().map((label, index) => (
+            <li key={`${index}-${label}`}>{label}</li>
           ))}
-        </div>
+        </ol>
       )}
-      <div style={{ marginTop: space.sm, display: "flex", gap: space.lg, color: colors.textTertiary }}>
-        {summary.iteration > 0 && <span>Iteration {summary.iteration}</span>}
-        {summary.completedTools > 0 && <span>{summary.completedTools} tools completed</span>}
-        {summary.failedTools > 0 && <span style={{ color: colors.danger }}>{summary.failedTools} failed</span>}
-        {summary.unknownTools > 0 && <span>{summary.unknownTools} UNKNOWN</span>}
-        {summary.artifacts > 0 && <span>{summary.artifacts} artifacts</span>}
-        <span>{summary.tokens === null ? "Token UNKNOWN" : `${summary.tokens.toLocaleString()} tokens`}</span>
-      </div>
-      {running && <div role="status" style={{ marginTop: space.sm, color: connection === "reconnecting" ? colors.warning : colors.textTertiary }}>
-        {connection === "reconnecting" ? t("Event connection interrupted; reconnecting. The task may still be running.", "事件连接中断，正在重连；任务可能仍在运行。") : connection === "connecting" ? t("Waiting for recorded activity…", "等待执行记录…") : t("Receiving recorded activity", "正在接收执行记录")}
+      {running && connection === "reconnecting" && <div role="status" style={{ marginTop: space.sm, color: colors.warning }}>
+        {t("Event connection interrupted; reconnecting. The task may still be running.", "事件连接中断，正在重连；任务可能仍在运行。")}
       </div>}
       {events.length > 0 && <details style={{ marginTop: space.sm }}>
-        <summary style={{ cursor: "pointer", color: colors.textSecondary }}>{t("Activity details", "处理详情")} · {events.length}</summary>
+        <summary style={{ cursor: "pointer", color: colors.textSecondary }}>{t("Activity details", "处理详情")}</summary>
+        <div style={{ marginTop: space.sm, display: "flex", flexWrap: "wrap", gap: space.sm, color: colors.textTertiary }}>
+          <code title={runId}>{runId.slice(0, 8)}</code>
+          {summary.completedTools > 0 && <span>{t(`${summary.completedTools} tools completed`, `${summary.completedTools} 次工具调用完成`)}</span>}
+          {summary.failedTools > 0 && <span style={{ color: colors.danger }}>{t(`${summary.failedTools} failed`, `${summary.failedTools} 次失败`)}</span>}
+          {summary.unknownTools > 0 && <span>{summary.unknownTools} UNKNOWN</span>}
+          {summary.tokens !== null && <span>{t(`${summary.tokens.toLocaleString()} tokens in this record`, `此记录含 ${summary.tokens.toLocaleString()} Token`)}</span>}
+        </div>
         <ol style={{ maxHeight: 240, overflowY: "auto", paddingLeft: space.lg }}>
           {events.map(event => <li key={event.event_id} style={{ marginTop: space.sm }}>
-            <div>{runtimeActivityLabel(event)}</div>
+            <div>{runtimeActivityLabel(event, locale) || event.event_type}</div>
             {fields.map(field => {
               const value = event.payload?.[field];
               return typeof value === "string" && value ? <div key={field} style={{ color: colors.textTertiary, overflowWrap: "anywhere" }}>{field}: {value.slice(0, 240)}</div> : null;
@@ -221,7 +223,7 @@ function RuntimeActivity({ runId, events, running, connection, locale = "en", in
         </ol>
         <button style={btnSecondary} onClick={inspect}>{t("Inspect model input", "检查模型输入")}</button>
       </details>}
-    </div>
+    </section>
   );
 }
 
@@ -245,7 +247,15 @@ type ChatViewProps = {
 
 export function ChatView(props: ChatViewProps) {
   const connectionVersion = useRuntimeConfigVersion();
-  return <ChatSession key={JSON.stringify([connectionVersion, props.conversationId || ""])} {...props} />;
+  const opened = useRef<{ version: number; id: string } | null>(null);
+  const { conversationId, onConversationCreated } = props;
+  const onCreated = useCallback((id: string) => {
+    if (!conversationId) opened.current = { version: connectionVersion, id };
+    onConversationCreated?.(id);
+  }, [conversationId, connectionVersion, onConversationCreated]);
+  // The server's first conversation ID is assigned to the same composer.
+  const isFirstConversation = opened.current?.version === connectionVersion && opened.current.id === conversationId;
+  return <ChatSession key={JSON.stringify([connectionVersion, isFirstConversation ? "" : conversationId || ""])} {...props} onConversationCreated={onCreated} />;
 }
 
 function ChatSession({
@@ -257,11 +267,13 @@ function ChatSession({
   const messages = useMessages(conversationId || "");
   const activeTasks = useActiveTasks();
   const models = useModels();
+  const modelCatalogStatus = useModelCatalogStatus();
+  const needsModel = modelCatalogStatus === "ready" && !models.some(model => model.state === "enabled");
   const nodes = useNodes();
   const hydrated = useStoreHydrated();
 
   const [localMessages, setLocalMessages] = useState<Array<{
-    id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; cards?: RuntimeEventEnvelope[];
+    id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; providerId?: string; runtimeStatus?: string; cards?: RuntimeEventEnvelope[];
   }>>([]);
   const [loading, setLoading] = useState(false);
   const [streaming, setStreaming] = useState(false);
@@ -342,21 +354,23 @@ function ChatSession({
   }, [conversationId, currentView]);
 
   // Merge store messages with local ephemeral messages
+  const persistedReplyRuns = new Set(messages.filter(message => message.role === "assistant").map(message => message.run_id));
   const allMessages = [
     ...messages.map((m) => ({
       id: m.id, role: m.role, content: m.content,
       timestamp: m.created_at, traceId: m.trace_id,
-      modelId: m.model_id, runId: m.run_id, cards: m.cards,
+      modelId: m.model_id, providerId: m.provider_id, runtimeStatus: m.runtime_status, runId: m.run_id, cards: m.cards,
     })),
-    ...localMessages,
+    ...localMessages.filter(message => message.role !== "assistant" || !message.runId || !persistedReplyRuns.has(message.runId)),
   ].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
   // Unrelated Runtime snapshots must not move a reader's chat position.
   const latestMessage = allMessages[allMessages.length - 1];
+  const latestEventId = liveEvents.at(-1)?.event_id;
   useEffect(() => {
     const box = messagesRef.current;
     if (box && followMessages.current) box.scrollTop = box.scrollHeight;
-  }, [latestMessage?.id, latestMessage?.content, latestMessage?.cards?.length, loading]);
+  }, [latestMessage?.id, latestMessage?.content, latestMessage?.cards?.length, loading, latestEventId]);
 
 
   // Send handler — calls real API, stores real data
@@ -416,14 +430,8 @@ function ChatSession({
         workspaceFile ? [{ path: workspaceFile.path, sha256: workspaceFile.sha256 }] : undefined,
       );
       if (!isCurrent()) return;
-      if (result.status === "failed" || result.status === "selected_input_rejected") {
-        throw new Error(describeRuntimeFailure(result.message || ""));
-      }
-      if (result.status === "waiting_approval" && result.result?.proposal_id) onProposalCreated?.(result.result.proposal_id);
-      if (result.conversation_id && result.conversation_id !== conversationId) {
-        onConversationCreated?.(result.conversation_id);
-      }
-      const content = result.message || "Runtime completed without a text response.";
+      const failed = result.status === "failed" || result.status === "selected_input_rejected";
+      const content = failed ? describeRuntimeFailure(result.message || "", locale) : result.message || (locale === "zh" ? "运行已结束，未返回正文。" : "Runtime completed without a text response.");
       const traceId = result?.trace_id;
       const runId = result?.run_id || requestId;
       let terminalEvents: RuntimeEventEnvelope[] = [];
@@ -440,7 +448,9 @@ function ChatSession({
       const asstMsg = {
         id: `a_${Date.now()}`, role: "assistant", content,
         timestamp: new Date().toISOString(), traceId, runId,
-        modelId: constraints.model_id || "default",
+        modelId: result.model_id,
+        providerId: result.provider_id,
+        runtimeStatus: result.status,
         cards: terminalEvents.filter((event) =>
           event.event_type.startsWith("approval.")
           || event.event_type.startsWith("artifact.")
@@ -448,11 +458,15 @@ function ChatSession({
         ),
       };
       setLocalMessages((prev) => [...prev, asstMsg]);
+      if (result.status === "waiting_approval" && result.result?.proposal_id) onProposalCreated?.(result.result.proposal_id);
+      if (result.conversation_id && result.conversation_id !== conversationId) {
+        onConversationCreated?.(result.conversation_id);
+      }
     } catch (err: any) {
       if (!isCurrent() || err?.name === "AbortError") return;
       setLocalMessages((prev) => [...prev, {
         id: `e_${Date.now()}`, role: "system",
-        content: `Error: ${err instanceof Error ? err.message : "Request failed"}`,
+        content: (locale === "zh" ? "请求失败 · " : "Error: ") + describeRuntimeFailure(err instanceof Error ? err.message : "", locale),
         runId: requestId,
         timestamp: new Date().toISOString(),
       }]);
@@ -467,7 +481,7 @@ function ChatSession({
         }
       }
     }
-  }, [conversationId, onConversationCreated, workspaceFile, readOnly, onProposalCreated, currentView, activeRunId, recordStoppedWait]);
+  }, [conversationId, onConversationCreated, workspaceFile, readOnly, onProposalCreated, currentView, activeRunId, recordStoppedWait, locale]);
 
   const handleStop = useCallback(() => {
     if (!currentView() || !abortRef.current || abortRef.current.signal.aborted) return;
@@ -487,10 +501,8 @@ function ChatSession({
       }}>
         <h1 style={{ fontSize: typo.lg, fontWeight: typo.semibold, color: colors.text, margin: 0 }}>APEIR</h1>
         {readOnly && <span style={{ fontSize: typo.xs, color: colors.textSecondary }}>{t("Read-only collaboration", "只读协作")}</span>}
-        <span style={{ fontSize: typo.xs, color: colors.textTertiary }}>
-          {!hydrated && !readOnly ? t("Connecting", "连接中") : activeTasks.length > 0 ? t(`${activeTasks.length} active`, `${activeTasks.length} 项进行中`) : models.length ? t(`${models.length} models`, `${models.length} 个模型`) : t("No models configured", "尚未配置模型")}
-        </span>
-        {loading && <span style={{ fontSize: typo.xs, color: colors.accent, animation: "nousPulse 1.5s infinite" }}>{t("Running", "进行中")}</span>}
+        {needsModel && !loading && allMessages.length > 0 && onOpenPanel &&
+          <button style={btnSecondary} onClick={() => onOpenPanel("models")}>{t("Connect a model", "连接模型")}</button>}
         {activeRunId && <button onClick={() => inspectContext(activeRunId)} style={btnSecondary}>{t("Inspect active input", "查看当前输入")}</button>}
       </div>
       {contextView && <ContextInspector locale={locale} {...contextView} onClose={() => setContextView(null)} />}
@@ -511,9 +523,9 @@ function ChatSession({
         ) : allMessages.length === 0 ? (
           <div style={{ display: "grid", placeContent: "center", minHeight: "45%", padding: space.xl, textAlign: "center", gap: space.sm }}>
             <h2 style={{ fontSize: typo.xl, fontWeight: typo.medium, color: colors.text }}>{t("What would you like to work on?", "今天想完成什么？")}</h2>
-            <p style={{ fontSize: typo.sm, color: colors.textSecondary }}>{models.length ? readOnly ? t("Ask about a saved project file.", "分析已保存的项目文件。") : t("Ask a question or describe a task.", "提出问题，或描述你的任务。") : t("Connect a model to start a conversation.", "连接模型后即可开始对话。")}</p>
+            <p style={{ fontSize: typo.sm, color: colors.textSecondary }}>{needsModel ? t("Connect a model to start a conversation.", "连接模型后即可开始对话。") : readOnly ? t("Ask about a saved project file.", "分析已保存的项目文件。") : t("Ask a question or describe a task.", "提出问题，或描述你的任务。")}</p>
             {!readOnly && onOpenPanel && <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: space.sm }}>
-              {!models.length && <button style={btnSecondary} onClick={() => onOpenPanel("models")}>{t("Connect a model", "连接模型")}</button>}
+              {needsModel && <button style={btnSecondary} onClick={() => onOpenPanel("models")}>{t("Connect a model", "连接模型")}</button>}
               <button style={btnSecondary} onClick={() => onOpenPanel("editor")}>{t("Open project files", "打开项目文件")}</button>
               <button style={btnSecondary} onClick={() => onOpenPanel("workflow")}>{t("Open Workflow", "打开工作流")}</button>
             </div>}
@@ -524,7 +536,7 @@ function ChatSession({
           ))
         )}
 
-        {(loading || liveEvents.length > 0) && <RuntimeActivity runId={activeRunId} events={liveEvents} running={loading} connection={eventConnection} locale={locale} inspect={() => inspectContext(activeRunId)} />}
+        {(loading || (liveEvents.length > 0 && activityHistory?.runId !== activeRunId)) && <RuntimeActivity runId={activeRunId} events={liveEvents} running={loading} connection={eventConnection} locale={locale} inspect={() => inspectContext(activeRunId)} />}
         {activityHistory && <section aria-label={t("Recorded execution activity", "原始执行记录")}>
           <button style={btnSecondary} onClick={() => { historyRequest.current += 1; setActivityHistory(null); }}>{t("Close activity", "关闭记录")}</button>
           {activityHistory.loading ? <p role="status">{t("Loading recorded events…", "正在读取执行记录…")}</p> : activityHistory.error ? <p role="alert">{t("Recorded activity unavailable. The task has not been resubmitted.", "执行记录暂不可读取；未重新提交任务。")}</p> : <>
@@ -560,6 +572,7 @@ function ChatSession({
         streaming={streaming}
         stopLabel={t("Stop waiting", "停止等待")}
         models={models}
+        modelCatalogStatus={modelCatalogStatus}
         nodes={nodes}
         conversationId={conversationId}
         readOnly={readOnly}

@@ -311,6 +311,7 @@ class ModelWorkDeliberator:
             {
                 **identity,
                 "operation": "work_decision",
+                "requested_model_id": next(iter(request.preferred_models), ""),
                 "input_manifest": {
                     **explain_model_input(
                         request.messages,

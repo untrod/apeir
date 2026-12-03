@@ -41,6 +41,7 @@ export interface ComposerProps {
   disabled: boolean;
   streaming: boolean;
   models: Model[];
+  modelCatalogStatus?: "loading" | "ready" | "unavailable";
   nodes: Node[];
   conversationId?: string;
   readOnly?: boolean;
@@ -82,7 +83,7 @@ function saveDraft(conversationId: string | undefined, text: string): void {
 export function Composer({
   locale = "en",
   onSend, onStop, disabled, streaming,
-  models, nodes, conversationId, readOnly = false,
+  models, nodes, conversationId, readOnly = false, modelCatalogStatus = "ready",
   attachmentsSupported = true, extendedConstraintsSupported = true,
   stopLabel = "Stop waiting", onDraftChange,
 }: ComposerProps) {
@@ -101,19 +102,15 @@ export function Composer({
 
   // Persist draft
   useEffect(() => {
-    const timer = setInterval(() => saveDraft(conversationId, text), 2000);
+    const flush = () => saveDraft(conversationId, text);
+    const timer = setInterval(flush, 2000);
+    window.addEventListener("pagehide", flush);
     return () => {
       clearInterval(timer);
-      saveDraft(conversationId, text);
+      window.removeEventListener("pagehide", flush);
+      flush();
     };
   }, [conversationId, text]);
-
-  // Reload draft when conversation changes
-  useEffect(() => {
-    setText(loadDraft(conversationId));
-    setAttachments([]);
-    setAdmissionError("");
-  }, [conversationId]);
 
   // Auto-resize
   useEffect(() => {
@@ -132,14 +129,19 @@ export function Composer({
       setAdmissionError(CHAT_CONSTRAINTS_UNAVAILABLE);
       return;
     }
+    if (constraints.model_id && modelCatalogStatus === "ready" && !models.some(model => model.id === constraints.model_id && model.state === "enabled")) {
+      setAdmissionError(locale === "zh" ? "所选模型已不可用。请选择其他模型或切换到自动选择。" : "The selected model is unavailable. Choose another model or Auto.");
+      return;
+    }
     onSend(trimmed, attachments, constraints);
     setAdmissionError("");
     setText("");
     setAttachments([]);
     saveDraft(conversationId, "");
-  }, [text, attachments, constraints, disabled, streaming, conversationId, onSend, attachmentsSupported, extendedConstraintsSupported]);
+  }, [text, attachments, constraints, disabled, streaming, conversationId, onSend, attachmentsSupported, extendedConstraintsSupported, modelCatalogStatus, models, locale]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
       handleSend();
@@ -183,6 +185,7 @@ export function Composer({
   };
 
   const enabledModels = models.filter((m) => m.state === "enabled");
+  const selectedMissing = !!constraints.model_id && !enabledModels.some(model => model.id === constraints.model_id);
   const onlineNodes = nodes.filter((n) => n.online);
 
   return (
@@ -235,55 +238,53 @@ export function Composer({
         </div>
       )}
 
+      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: space.sm, marginBottom: space.sm }}>
+        <select
+          aria-label={t("Model", "模型")}
+          value={constraints.model_id || ""}
+          disabled={streaming || modelCatalogStatus !== "ready"}
+          onChange={event => { setConstraints(current => ({ ...current, model_id: event.target.value || undefined })); setAdmissionError(""); }}
+          style={{ maxWidth: "100%", padding: `${space.xs} ${space.sm}`, fontSize: typo.xs, fontFamily: typo.font, color: colors.text, background: colors.surface, border: `1px solid ${colors.border}`, borderRadius: radius.md }}
+        >
+          <option value="">{t("Auto model", "模型 · 自动选择")}</option>
+          {selectedMissing && <option value={constraints.model_id} disabled>{constraints.model_id} · {t("unavailable", "不可用")}</option>}
+          {enabledModels.map(model => <option key={model.id} value={model.id}>{model.display_name}</option>)}
+        </select>
+        <select
+          value={readOnly ? "read_only" : constraints.agent_mode || "agent"}
+          aria-label={t("Mode", "模式")}
+          disabled={readOnly || streaming}
+          onChange={(e) => setConstraints((c) => ({
+            ...c,
+            agent_mode: e.target.value as ComposerConstraints["agent_mode"],
+          }))}
+          style={{
+            padding: `${space.xs} ${space.sm}`, fontSize: typo.xs,
+            fontFamily: typo.font, color: colors.text,
+            background: colors.surfaceHover, border: `1px solid ${colors.border}`,
+            borderRadius: radius.sm,
+          }}
+        >
+          <option value="agent">{t("Mode: Agent", "模式 · Agent")}</option>
+          <option value="read_only">{t("Mode: Read only", "模式 · 只读")}</option>
+          <option value="chat">{t("Mode: Chat only", "模式 · 仅对话")}</option>
+        </select>
+        {modelCatalogStatus !== "ready" && <span style={{ fontSize: typo.xs, color: colors.textSecondary }}>
+          {modelCatalogStatus === "loading" ? t("Loading models…", "正在读取模型名单…") : t("Model list unavailable", "模型名单暂不可用")}
+        </span>}
+      </div>
+
       {/* Constraints bar */}
-      {showConstraints && (
+      {extendedConstraintsSupported && showConstraints && (
         <div style={{
           display: "flex", gap: space.sm, flexWrap: "wrap",
           marginBottom: space.sm, padding: space.sm,
           background: colors.surface, borderRadius: radius.md,
           border: `1px solid ${colors.border}`,
         }}>
-          {/* Execution mode */}
-          <select
-            value={readOnly ? "read_only" : constraints.agent_mode || "agent"}
-            disabled={readOnly}
-            onChange={(e) => setConstraints((c) => ({
-              ...c,
-              agent_mode: e.target.value as ComposerConstraints["agent_mode"],
-            }))}
-            style={{
-              padding: `${space.xs} ${space.sm}`, fontSize: typo.xs,
-              fontFamily: typo.font, color: colors.text,
-              background: colors.surfaceHover, border: `1px solid ${colors.border}`,
-              borderRadius: radius.sm,
-            }}
-          >
-            <option value="agent">Mode: Agent</option>
-            <option value="read_only">Mode: Read only</option>
-            <option value="chat">Mode: Chat only</option>
-          </select>
-
-          {/* Model selector */}
-          <select
-            value={constraints.model_id || ""}
-            onChange={(e) => setConstraints((c) => ({ ...c, model_id: e.target.value || undefined }))}
-            style={{
-              padding: `${space.xs} ${space.sm}`, fontSize: typo.xs,
-              fontFamily: typo.font, color: colors.text,
-              background: colors.surfaceHover, border: `1px solid ${colors.border}`,
-              borderRadius: radius.sm,
-            }}
-          >
-            <option value="">Model: Default</option>
-            {enabledModels.slice(0, 10).map((m) => (
-              <option key={m.id} value={m.id}>{m.display_name}</option>
-            ))}
-          </select>
-
           {/* Node target */}
           <select
             value={constraints.node_id || ""}
-            disabled={!extendedConstraintsSupported}
             aria-label="Node target"
             onChange={(e) => setConstraints((c) => ({ ...c, node_id: e.target.value || undefined }))}
             style={{
@@ -302,7 +303,6 @@ export function Composer({
           {/* Privacy */}
           <select
             value={constraints.privacy_level || "standard"}
-            disabled={!extendedConstraintsSupported}
             aria-label="Privacy level"
             onChange={(e) => setConstraints((c) => ({ ...c, privacy_level: e.target.value as ComposerConstraints["privacy_level"] }))}
             style={{
@@ -320,7 +320,6 @@ export function Composer({
           {/* Budget */}
           <input
             type="number"
-            disabled={!extendedConstraintsSupported}
             placeholder="Budget limit ($)"
             value={constraints.budget_limit_usd ?? ""}
             onChange={(e) => setConstraints((c) => ({ ...c, budget_limit_usd: e.target.value ? parseFloat(e.target.value) : undefined }))}
@@ -331,7 +330,6 @@ export function Composer({
               borderRadius: radius.sm,
             }}
           />
-          {!extendedConstraintsSupported && <span style={{ fontSize: typo.xs, color: colors.textTertiary }}>{CHAT_CONSTRAINTS_UNAVAILABLE}</span>}
         </div>
       )}
 
@@ -369,22 +367,21 @@ export function Composer({
         />
 
         <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-          {/* Attach button */}
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={!attachmentsSupported}
-            title={t("Attach files", "添加文件")}
-            style={iconBtnStyle}
-          >+</button>
-          <input
-            ref={fileInputRef} type="file" multiple
-            disabled={!attachmentsSupported}
-            onChange={(e) => e.target.files && addFiles(e.target.files)}
-            style={{ display: "none" }}
-          />
+          {attachmentsSupported && <>
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              title={t("Attach files", "添加文件")}
+              style={iconBtnStyle}
+            >+</button>
+            <input
+              ref={fileInputRef} type="file" multiple
+              onChange={(e) => e.target.files && addFiles(e.target.files)}
+              style={{ display: "none" }}
+            />
+          </>}
 
           {/* Constraints toggle */}
-          <button
+          {extendedConstraintsSupported && <button
             onClick={() => setShowConstraints(!showConstraints)}
             title={t("Constraints", "请求设置")}
             style={{
@@ -392,7 +389,7 @@ export function Composer({
               background: showConstraints ? colors.accentSoft : "transparent",
               color: showConstraints ? colors.accent : colors.textTertiary,
             }}
-          >...</button>
+          >...</button>}
 
           {/* Stop / Send */}
           {streaming ? (
@@ -436,7 +433,6 @@ export function Composer({
       }}>
         <span>{t("Enter to send · Shift+Enter new line", "Enter 发送 · Shift+Enter 换行")}</span>
         <span>
-          {constraints.model_id && `Model: ${models.find(m => m.id === constraints.model_id)?.display_name || constraints.model_id}`}
           {constraints.budget_limit_usd && ` · Budget: $${constraints.budget_limit_usd}`}
           {constraints.privacy_level === "strict" && " · Privacy: Strict"}
           {constraints.privacy_level === "sensitive" && " · Privacy: Sensitive"}

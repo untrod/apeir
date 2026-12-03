@@ -27,7 +27,7 @@ describe("unsupported Chat attachments", () => {
 
   it("disables attachment selection and explains the governed workspace alternative", () => {
     render(<Composer {...props} attachmentsSupported={false} />);
-    expect(screen.getByTitle("Attach files")).toBeDisabled();
+    expect(screen.queryByTitle("Attach files")).not.toBeInTheDocument();
     expect(screen.getByText(/File attachment delivery is unavailable/)).toBeInTheDocument();
   });
 
@@ -62,14 +62,34 @@ describe("unsupported Chat attachments", () => {
     expect(send).toHaveBeenCalledWith("Explain the saved file", [], {});
     expect(input).toHaveValue("");
   });
-  it("disables unconnected request controls without disabling model or mode selection", () => {
+  it("keeps Enter in the text box while an IME is composing", () => {
+    const send = vi.fn();
+    render(<Composer {...props} onSend={send} locale="zh" />);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "检查这段代码" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(send).not.toHaveBeenCalled();
+    expect(input).toHaveValue("检查这段代码");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("flushes a cleared draft when the page reloads before the save timer", () => {
+    localStorage.setItem("nous_draft_reload-test", "Existing draft");
+    render(<Composer {...props} conversationId="reload-test" />);
+    const input = screen.getByRole("textbox");
+    expect(input).toHaveValue("Existing draft");
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent(window, new Event("pagehide"));
+    expect(localStorage.getItem("nous_draft_reload-test")).toBeNull();
+  });
+
+  it("only shows supported controls when composing a Chat request", () => {
     render(<Composer {...props} extendedConstraintsSupported={false} />);
-    fireEvent.click(screen.getByTitle("Constraints"));
-    expect(screen.getByLabelText("Node target")).toBeDisabled();
-    expect(screen.getByLabelText("Privacy level")).toBeDisabled();
-    expect(screen.getByPlaceholderText("Budget limit ($)")).toBeDisabled();
+    expect(screen.queryByTitle("Constraints")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Node target")).not.toBeInTheDocument();
     expect(screen.getByDisplayValue("Mode: Agent")).not.toBeDisabled();
-    expect(screen.getByDisplayValue("Model: Default")).not.toBeDisabled();
+    expect(screen.getByDisplayValue("Auto model")).not.toBeDisabled();
   });
   it("keeps the draft if a handler loses attachment support before Send", () => {
     const send = vi.fn();

@@ -1140,6 +1140,8 @@ def _conversation_message_to_api(message) -> dict[str, Any]:
         "role": str(getattr(message, "role", "user")),
         "content": str(getattr(message, "content", "")),
         "model_id": str(metadata.get("model_id") or ""),
+        "provider_id": str(metadata.get("provider_id") or ""),
+        "runtime_status": str(metadata.get("runtime_status") or ""),
         "trace_id": str(metadata.get("trace_id") or getattr(message, "event_id", "")),
         "run_id": str(getattr(message, "run_id", "")),
         "task_id": str(getattr(message, "task_id", "")),

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any
@@ -184,6 +184,9 @@ class GatewayRequest:
     execution: GatewayExecutionContext
     request_id: str = field(default="", kw_only=True)
     _input_admission: Any = field(default=None, repr=False, compare=False, kw_only=True)
+    _on_dispatch: Callable[[str, str, int], None] | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
     input: Any = None
     messages: tuple[Mapping[str, Any], ...] = ()
     required_capabilities: frozenset[str] = field(default_factory=frozenset)
@@ -340,6 +343,7 @@ class GatewayRequest:
         request = ModelRequest(
             task_id=self.execution.task_id,
             _input_admission=self._input_admission,
+            _on_dispatch=self._on_dispatch,
             required_capabilities=capabilities,
             required_modalities=modalities,
             messages=messages,

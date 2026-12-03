@@ -81,7 +81,7 @@ async function saveCache(state: EntityStoreState): Promise<void> {
     try { current(); } catch { db.close(); return; }
     const tx = db.transaction(STORE_NAME, "readwrite");
     // A persisted UI snapshot cannot certify current spend or budget readiness.
-    tx.objectStore(STORE_NAME).put({ cache_schema: 2, scope, state: { ...state, usage_accounting: EMPTY_STATE.usage_accounting } }, "entity_state");
+    tx.objectStore(STORE_NAME).put({ cache_schema: 2, scope, state: { ...state, model_catalog_status: "loading", usage_accounting: EMPTY_STATE.usage_accounting } }, "entity_state");
     tx.oncomplete = () => db.close();
   } catch {
     // Offline — silent fail, data lives in memory
@@ -104,6 +104,7 @@ const EMPTY_STATE: EntityStoreState = {
   verifications: {},
   nodes: {},
   models: {},
+  model_catalog_status: "loading",
   evidence: {},
   usage: {},
   usage_accounting: { status: "idle", controller: "", configuration_version: -1, summary: null, error: null },
@@ -163,7 +164,7 @@ class EntityStoreImpl {
     current();
     if (read !== this.hydrationSequence) return;
     if (cached?.cache_schema === 2 && cached.scope === scope && cached.state?.schema_version === EMPTY_STATE.schema_version) {
-      this.state = { ...structuredClone(EMPTY_STATE), ...cached.state, usage_accounting: structuredClone(EMPTY_STATE.usage_accounting) };
+      this.state = { ...structuredClone(EMPTY_STATE), ...cached.state, model_catalog_status: "loading", usage_accounting: structuredClone(EMPTY_STATE.usage_accounting) };
       const tasks: Record<string, Task> = {};
       for (const value of Object.values(this.state.tasks || {})) {
         try { const task = taskEntity(value); tasks[task.id] = task; }
@@ -195,7 +196,7 @@ class EntityStoreImpl {
   /** Replace all state with server snapshot (call on reconnect) */
   reconcile(serverState: Partial<EntityStoreState>): void {
     for (const [key, records] of Object.entries(serverState)) {
-      if (key === "schema_version" || key === "cursors" || key === "hydrated" || key === "usage_accounting") continue;
+      if (key === "schema_version" || key === "cursors" || key === "hydrated" || key === "usage_accounting" || key === "model_catalog_status") continue;
       if (typeof records === "object" && records !== null) {
         const existing = (this.state as any)[key] || {};
         for (const [id, record] of Object.entries(records as Record<string, any>)) {
@@ -477,7 +478,14 @@ class EntityStoreImpl {
       // entries written by older desktop schemas.
       this.state.models[m.id] = m;
     }
+    this.state.model_catalog_status = "ready";
     this.notify();
+  }
+
+  markModelCatalogUnavailable(): void {
+    if (this.state.model_catalog_status === "unavailable") return;
+    this.state.model_catalog_status = "unavailable";
+    this.notify(false);
   }
 
   upsertConversations(convos: Conversation[]): void {

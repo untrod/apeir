@@ -90,7 +90,6 @@ describe("Model Center snapshot reaches the real Desktop store", () => {
     entityStore.upsertModels(models);
     if (surface === "composer") {
       render(createElement(Composer, { onSend: vi.fn(), onStop: vi.fn(), disabled: false, streaming: false, models, nodes: [] }));
-      fireEvent.click(screen.getByTitle("Constraints"));
       expect(screen.getByRole("option", { name: "fake-enabled" })).toHaveValue("fake-enabled");
     } else if (surface === "dock") {
       render(createElement(ResourceDock));
@@ -104,6 +103,23 @@ describe("Model Center snapshot reaches the real Desktop store", () => {
     for (const state of states.filter(state => state !== "enabled")) {
       expect(screen.queryByText(`fake-${state}`)).not.toBeInTheDocument();
     }
+  });
+  it("keeps the prompt when a selected model disappears from the refreshed catalog", async () => {
+    setConfig({ url: "http://127.0.0.1:8770", token: "fake-model-center-service" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(
+      Array.from({ length: 12 }, (_, index) => centerModel(`fake-${index}`)),
+    )));
+    const models = (await fetchModels()).models as unknown as Model[];
+    const onSend = vi.fn();
+    const props = { onSend, onStop: vi.fn(), disabled: false, streaming: false, models, nodes: [] };
+    const view = render(createElement(Composer, props));
+    fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "fake-11" } });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Retain this draft" } });
+    view.rerender(createElement(Composer, { ...props, models: [] }));
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox")).toHaveValue("Retain this draft");
+    expect(screen.getByRole("alert")).toHaveTextContent("The selected model is unavailable");
   });
   it.each([null, 0])("renders actual model metric evidence without converting %s into a measurement", async measurement => {
     setConfig({ url: "http://127.0.0.1:8770", token: "fake-model-center-service" });

@@ -501,6 +501,12 @@ def test_input_manifest_matches_each_real_gateway_turn_and_replays(
     original = adapter.invoke
 
     async def capture(request, descriptor, instance):
+        dispatch = stream.load_events("input-evidence")[-1]
+        assert dispatch.event_type == "model.invocation.dispatched"
+        assert dispatch.payload["model_id"] == descriptor.model_id
+        assert dispatch.payload["provider_id"] == descriptor.provider_id
+        assert dispatch.payload["iteration"] == len(requests) + 1
+        assert request._on_dispatch is None
         requests.append(request)
         adapter.content = (
             {
@@ -604,7 +610,10 @@ def test_input_manifest_matches_each_real_gateway_turn_and_replays(
 
 
 def test_chat_handler_uses_bounded_text_tool_protocol_fallback(tmp_path) -> None:
-    (tmp_path / "workspace.txt").write_text("ready", encoding="utf-8")
+    from nous_runtime.events import EventStream
+
+    (tmp_path / "workspace.txt").write_text("FAKE_PRIVATE_FILE_BODY", encoding="utf-8")
+    stream = EventStream(str(tmp_path))
 
     class ProtocolFacade:
         def __init__(self) -> None:
@@ -634,7 +643,7 @@ def test_chat_handler_uses_bounded_text_tool_protocol_fallback(tmp_path) -> None
                 "agent_mode": "read_only",
             },
         ),
-        {"request_id": "protocol-task", "workspace": "default"},
+        {"request_id": "protocol-task", "workspace": "default", "event_stream": stream},
     )
 
     assert result["ok"] is True
@@ -642,6 +651,11 @@ def test_chat_handler_uses_bounded_text_tool_protocol_fallback(tmp_path) -> None
     assert result["agent_steps"][0]["tool"] == "read_file"
     assert facade.requests[1].messages[-1]["role"] == "user"
     assert "NOUS_TOOL_RESULT" in facade.requests[1].messages[-1]["content"]
+    events = stream.load_events("protocol-task")
+    read = next(event for event in events if event.event_type == "tool.completed")
+    assert read.payload["path"] == "workspace.txt"
+    assert (read.payload["start_line"], read.payload["end_line"]) == (1, 1)
+    assert "FAKE_PRIVATE_FILE_BODY" not in str(read.payload)
 
 
 def test_chat_handler_retries_prose_when_governed_effect_is_required(tmp_path) -> None:

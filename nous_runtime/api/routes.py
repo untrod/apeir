@@ -1566,30 +1566,57 @@ def handle_global_search(
             pass
 
     if len(results) < maximum and wanted in {"all", "file", "files", "workspace"}:
+        from nous_runtime.core.redaction import redact_sensitive_text
+        from nous_runtime.workspace.isolation import (
+            normalize_workspace_path,
+            read_workspace_bytes,
+        )
+
         scanned = 0
-        excluded = {".git", ".nous", "node_modules", "target", "__pycache__", ".venv"}
+        excluded = {
+            ".git",
+            ".nous",
+            ".apeir",
+            "node_modules",
+            "target",
+            "__pycache__",
+            ".venv",
+        }
         try:
             for path in root.rglob("*"):
                 if len(results) >= maximum or scanned >= 2_000:
                     break
-                if not path.is_file():
-                    continue
                 relative = path.relative_to(root)
-                if any(part in excluded for part in relative.parts):
+                if any(part.casefold() in excluded for part in relative.parts):
+                    continue
+                try:
+                    admitted = normalize_workspace_path(
+                        str(root), str(path), protect_runtime_state=True
+                    )
+                    if not admitted.is_file() or admitted != path:
+                        continue
+                except (OSError, ValueError, RuntimeError):
                     continue
                 scanned += 1
                 matched = needle in relative.as_posix().casefold()
                 snippet = ""
-                if not matched and path.stat().st_size <= 262_144:
+                if not matched:
                     try:
-                        text_content = path.read_text(encoding="utf-8")
+                        text_content = redact_sensitive_text(
+                            read_workspace_bytes(
+                                root,
+                                path,
+                                max_bytes=262_144,
+                                follow_internal_links=False,
+                            ).decode("utf-8")
+                        )
                         position = text_content.casefold().find(needle)
                         if position >= 0:
                             matched = True
                             snippet = text_content[
                                 max(0, position - 60) : position + 180
                             ].replace("\n", " ")
-                    except (OSError, UnicodeError):
+                    except (OSError, ValueError, RuntimeError):
                         pass
                 if matched:
                     add(
@@ -1759,6 +1786,8 @@ def handle_chat_runtime(
                 "status": response.status,
                 "message": response.message,
                 "trace_id": response.trace_id,
+                "model_id": response.data.get("model_id", ""),
+                "provider_id": response.data.get("provider_id", ""),
                 "run_id": str(
                     response.data.get("run_id")
                     or (response.data.get("result") or {}).get("run_id")
