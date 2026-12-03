@@ -359,6 +359,17 @@ export async function fetchUsageSummary(day?: string, options: RequestInit = {})
 }
 export const fetchMemory = () => api<{ used_pct: number; rss_mb: number; total_gb: number }>("/api/v1/runtime/memory");
 
+export interface MemorySuggestion {
+  title: string;
+  content: string;
+}
+
+export function savedMemoryRequest<T>(action?: Record<string, unknown>) {
+  return api<T>("/api/v1/memory", action
+    ? { credentials: "omit", method: "POST", body: JSON.stringify(action) }
+    : { credentials: "omit" });
+}
+
 // Chat / Runtime
 export const fetchConversations = () =>
   api<{ conversations: Conversation[] }>("/api/v1/conversations");
@@ -376,6 +387,7 @@ export const runPrompt = async (
   signal?: AbortSignal,
   requestId?: string,
   workspaceFileRefs?: readonly { path: string; sha256: string }[],
+  temporaryMemory = false,
 ) => {
   const response = await api<{
     conversation_id: string;
@@ -387,7 +399,7 @@ export const runPrompt = async (
     provider_id?: string;
     task_promoted?: boolean;
     result?: { proposal_id?: string; approval_request_id?: string };
-    data?: { result?: { proposal_id?: string; approval_request_id?: string } };
+    data?: { result?: { proposal_id?: string; approval_request_id?: string }; memory_suggestion?: MemorySuggestion };
   }>(
     "/api/v1/chat",
     {
@@ -402,6 +414,7 @@ export const runPrompt = async (
         agent_mode: agentMode,
         request_id: requestId,
         workspace_file_refs: workspaceFileRefs,
+        ...(temporaryMemory ? { temporary_memory: true } : {}),
       }),
     },
   );

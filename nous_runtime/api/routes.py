@@ -51,6 +51,7 @@ from nous_runtime.api.studio_extension_routes import (
     STUDIO_EXTENSION_GOVERNANCE,
     STUDIO_EXTENSION_ROUTES,
 )
+from nous_runtime.api.memory_routes import MEMORY_ROUTES
 from nous_runtime.api.responses import err_response, ok_response
 from nous_runtime.api.workflow_routes import (
     WORKFLOW_GOVERNANCE,
@@ -1758,6 +1759,11 @@ def handle_chat_runtime(
     try:
         from nous_runtime.chat import ChatRequest, ChatRuntime
 
+        temporary_memory = body.get("temporary_memory", False)
+        if type(temporary_memory) is not bool:
+            return err_response(
+                "NOUS_INVALID_REQUEST", "Temporary memory must be boolean."
+            )
         subject_id = getattr(authorization_context, "subject_id", "") or "local"
         response = ChatRuntime(os.environ.get("NOUS_WORKSPACE_ROOT", ".")).send(
             ChatRequest(
@@ -1772,6 +1778,7 @@ def handle_chat_runtime(
                 agent_mode=str(body.get("agent_mode") or "agent"),
                 request_id=str(body.get("request_id") or ""),
                 workspace_file_refs=body.get("workspace_file_refs", ()),
+                temporary_memory=temporary_memory,
             ),
             authorization_context=authorization_context.to_dict()
             if authorization_context
@@ -2006,10 +2013,12 @@ except ImportError:
 # Studio projections share the canonical authenticated dispatcher.
 ROUTES.update(STUDIO_EXTENSION_ROUTES)
 ROUTES.update(WORKFLOW_ROUTES)
+ROUTES.update(MEMORY_ROUTES)
 DEVELOPER_AUTHENTICATED_ROUTES = (
     set(DEVELOPER_AUTHENTICATED_ROUTES)
     | set(STUDIO_EXTENSION_ROUTES.values())
     | set(WORKFLOW_ROUTES.values())
+    | set(MEMORY_ROUTES.values())
 )
 
 # Research routes - governed network, Source, Snapshot, and Evidence

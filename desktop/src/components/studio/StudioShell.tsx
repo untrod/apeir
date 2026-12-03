@@ -23,7 +23,7 @@ import "flexlayout-react/style/light.css";
 import "./StudioShell.css";
 
 const SETTINGS_DRAFT = "$studio-settings";
-type SettingsSection = "general" | "models" | "credentials" | "advanced";
+type SettingsSection = "general" | "models" | "credentials" | "memory" | "advanced";
 
 /** Moving the DOM host preserves the mounted React tree and all unsaved editor state. */
 export function StudioPanelSlot({ host }: { host: HTMLElement }) {
@@ -411,7 +411,7 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
       {!tabs.length && <section className="studio-workspace-empty" aria-label={t("Empty workspace", "空白工作台")}><StudioIcon name="chat" /><h2>{t("Your workspace", "你的工作台")}</h2><p>{t("Open a panel to get started.", "打开面板，开始工作。")}</p><div><button onClick={() => reveal("chat")}>{t("Start a conversation", "开始对话")}</button><button onClick={() => reveal("editor")}>{t("Open project files", "打开项目文件")}</button><button onClick={() => showUtility("panels")}>{t("Browse panels", "浏览所有面板")}</button></div></section>}
       </div>
       </div>
-      {(settings || settingsVisited) && <div ref={settingsView} className="studio-settings-view" hidden={!settings}><SettingsPage credentialRequest={credentialRequest} initialSection={lastSettingsSection === "credentials" ? "models" : lastSettingsSection} initialModelSection={lastModelSection} onSectionChange={(section, modelSection) => onSettingsChange(section === "models" ? modelSection : section)} preferredCredential={credentialNotice} onCredentialStored={onCredentialStored} credentialBusy={credentialBusy} onCredentialBusyChange={setCredentialBusy} onClose={closeSettings} onOpenModels={() => reveal("models")} onOpenApprovals={() => reveal("operations")} onOpenLayouts={() => showUtility("layouts")} onDraftChange={settingsDraft} hasOtherDrafts={otherDrafts} hasProtectedChanges={() => dirty.current.size > 0} /></div>}
+      {(settings || settingsVisited) && <div ref={settingsView} className="studio-settings-view" hidden={!settings}><SettingsPage visible={settings} credentialRequest={credentialRequest} initialSection={lastSettingsSection === "credentials" ? "models" : lastSettingsSection} initialModelSection={lastModelSection} onSectionChange={(section, modelSection) => onSettingsChange(section === "models" ? modelSection : section)} preferredCredential={credentialNotice} onCredentialStored={onCredentialStored} credentialBusy={credentialBusy} onCredentialBusyChange={setCredentialBusy} onClose={closeSettings} onOpenModels={() => reveal("models")} onOpenApprovals={() => reveal("operations")} onOpenLayouts={() => showUtility("layouts")} onDraftChange={settingsDraft} hasOtherDrafts={otherDrafts} hasProtectedChanges={() => dirty.current.size > 0} /></div>}
       <div className="studio-inspector-view" hidden={settings || !selection}><DetailDrawer presentation="docked" view={selection} onClose={() => setSelection(null)} /></div>
       </div>
     </div>

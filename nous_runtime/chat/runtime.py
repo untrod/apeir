@@ -13,6 +13,7 @@ from nous_runtime.conversation import (
     ConversationMessage,
     ConversationStore,
 )
+from nous_runtime.conversation.personal_memory import local_memory_owner, suggest_memory
 from nous_runtime.runtime.orchestrator import RuntimeOrchestrator
 from nous_runtime.runtime.request import RuntimeRequest
 
@@ -56,6 +57,7 @@ class ChatRuntime:
             handlers["chat"] = GatewayChatHandler(
                 facade,
                 checkpoint_root=root,
+                memory_store=self.conversations,
             )
         self.orchestrator = RuntimeOrchestrator(
             workspace_root=root,
@@ -87,13 +89,36 @@ class ChatRuntime:
                 raise PermissionError(
                     "conversation is unavailable in this workspace and owner scope"
                 )
-        else:
+        # The explicit command produces a local preview, outside chat history
+        # and the model pipeline. Saving requires a separate user action.
+        suggestion = suggest_memory(request.text)
+        if suggestion is not None:
+            memory_owner = local_memory_owner(authenticated_context)
+            if memory_owner is None or memory_owner != request.owner_id:
+                raise PermissionError(
+                    "Memory requires the authenticated local Runtime session."
+                )
+            if request.temporary_memory or (
+                conversation_id
+                and self.conversations.conversation_memory_disabled(conversation_id)
+            ):
+                raise ValueError("Saved memory is disabled for this conversation.")
+            return ChatResponse(
+                conversation_id,
+                ChatIntent.CONVERSATION,
+                "memory_suggestion",
+                "",
+                data={"memory_suggestion": suggestion},
+            )
+        if not conversation_id:
             conversation = self.conversations.create(
                 request.workspace_id,
                 request.owner_id,
                 title=request.text[:80],
             )
             conversation_id = conversation.conversation_id
+        if request.temporary_memory:
+            self.conversations.disable_conversation_memory(conversation_id)
         intent = classify_chat(request.text)
         self.conversations.append(
             ConversationMessage(

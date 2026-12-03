@@ -57,6 +57,29 @@ controls are unavailable in this path and are refused without clearing the
 draft. Use admitted saved-file references. Configure the existing Provider and
 budget policy before sending; disabled controls must not silently ignore input.
 
+## Remember me
+
+In Chat, type `Remember: Prefer small test fixtures.` or `记住：默认用中文回复。`
+Review the preview and choose **Save memory**. This step runs locally and does
+not use a model. You can also add, search, edit or delete an entry under
+**Settings → Remember me**. Use **Personal** for a preference and **Current
+project** for a project note. Both live in the authenticated local Runtime's
+database. Separate Runtime roots have separate memory.
+
+Turn on **Use saved memory in model requests** to include relevant entries in
+new requests. The model handling the request can receive those entries. Only a
+few entries can be selected. Choose **Skip saved memory** before sending the
+first message to keep saved entries out of that conversation. Normal history
+still works. **Inspect model input** shows the entries selected by ID and why
+they were included. Pausing or deleting an entry stops future recall. Past
+conversations, backups and content already sent to a provider can still contain
+the information.
+
+对话里输入「记住：默认用中文回复。」即可预览，点保存才会写入。个人偏好和项目备注
+可在**设置 → 记住我**里查找、编辑或删除。记忆默认不随模型请求发送，启用后，
+实际处理请求的模型可能收到相关条目。新对话可勾选**不使用长期记忆**，对话历史
+仍会保存。暂停或删除只影响以后的记忆检索。
+
 ## Model usage and cost
 
 **Model Lab / Usage** and the status bar read the same CostController journal via

@@ -1234,6 +1234,7 @@ def handle_get_conversation(conversation_id: str) -> dict[str, Any]:
                 "NOUS_NOT_FOUND", f"Conversation {conversation_id} not found"
             )
         data = _conversation_to_api(store, conv)
+        data["temporary_memory"] = store.conversation_memory_disabled(conversation_id)
         data["messages"] = [
             _conversation_message_to_api(message)
             for message in store.history(conversation_id, limit=1000)

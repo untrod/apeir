@@ -28,6 +28,7 @@ export interface EntityBase {
 
 
 export interface Conversation extends EntityBase {
+  temporary_memory?: boolean;
   id: EntityId;
   title: string;
   session_id: EntityId;
