@@ -354,13 +354,14 @@ function ChatSession({
   }, [conversationId, currentView]);
 
   // Merge store messages with local ephemeral messages
+  const persistedReplyRuns = new Set(messages.filter(message => message.role === "assistant").map(message => message.run_id));
   const allMessages = [
     ...messages.map((m) => ({
       id: m.id, role: m.role, content: m.content,
       timestamp: m.created_at, traceId: m.trace_id,
       modelId: m.model_id, providerId: m.provider_id, runtimeStatus: m.runtime_status, runId: m.run_id, cards: m.cards,
     })),
-    ...localMessages,
+    ...localMessages.filter(message => message.role !== "assistant" || !message.runId || !persistedReplyRuns.has(message.runId)),
   ].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
   // Unrelated Runtime snapshots must not move a reader's chat position.
