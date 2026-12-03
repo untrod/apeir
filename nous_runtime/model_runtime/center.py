@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -58,22 +59,23 @@ class ModelCenterService:
     def __init__(self, workspace_root: str | Path = ".nous") -> None:
         self.workspace_root = Path(workspace_root).expanduser().resolve()
         self.models_root = self.workspace_root / "models"
-        self.registry = ModelRuntimeRegistry(
-            self.models_root / "registry.json"
-        )
-        self.evaluations = ModelEvaluationStore(
-            self.models_root / "evaluations.json"
-        )
+        self.registry = ModelRuntimeRegistry(self.models_root / "registry.json")
+        self.evaluations = ModelEvaluationStore(self.models_root / "evaluations.json")
         self.distribution = ModelDistributionManager(self.registry)
-        self.journal = TransactionJournal(
-            self.models_root / "transactions.json"
-        )
+        self.journal = TransactionJournal(self.models_root / "transactions.json")
 
-    def snapshot(self) -> dict[str, Any]:
-        models = [
-            self._view(record)
+    def snapshot(
+        self, *, configured_provider_models: Iterable[ModelRecord] = ()
+    ) -> dict[str, Any]:
+        models_by_id = {
+            record.descriptor.model_id: self._view(record)
             for record in self.registry.list(include_removed=True)
-        ]
+        }
+        for record in configured_provider_models:
+            model_id = record.descriptor.model_id
+            if model_id not in models_by_id:
+                models_by_id[model_id] = self._view(record, default_health="unknown")
+        models = sorted(models_by_id.values(), key=lambda model: model.model_id)
         hardware = detect_hardware_snapshot(self.workspace_root)
         return {
             "schema_version": "1.0",
@@ -81,8 +83,7 @@ class ModelCenterService:
             "summary": {
                 "total": len(models),
                 "enabled": sum(
-                    item.state == ModelLifecycleState.ENABLED.value
-                    for item in models
+                    item.state == ModelLifecycleState.ENABLED.value for item in models
                 ),
                 "healthy": sum(item.health == "healthy" for item in models),
                 "recoverable_operations": len(self.journal.incomplete()),
@@ -116,9 +117,7 @@ class ModelCenterService:
             raise ModelRegistryError(f"catalog model not found: {model_id}")
         if any(not item.license_approved for item in model.packages):
             if not accept_license:
-                raise ModelRegistryError(
-                    "explicit license acceptance is required"
-                )
+                raise ModelRegistryError("explicit license acceptance is required")
         downloader = ResumableModelDownloader(
             self.models_root / "downloads" / model_id.replace("/", "_"),
             journal=self.journal,
@@ -135,9 +134,7 @@ class ModelCenterService:
             location=location,
             metadata={
                 "catalog_version": catalog.catalog_version,
-                "package_ids": [
-                    item.package_id for item in model.packages
-                ],
+                "package_ids": [item.package_id for item in model.packages],
                 "artifact_paths": downloaded,
             },
             replace_existing=replace_existing,
@@ -173,9 +170,7 @@ class ModelCenterService:
         if record.state is ModelLifecycleState.ENABLED:
             record = self.registry.disable(model_id)
         if record.state is not ModelLifecycleState.REMOVED:
-            record = self.registry.transition(
-                model_id, ModelLifecycleState.REMOVED
-            )
+            record = self.registry.transition(model_id, ModelLifecycleState.REMOVED)
         return {
             **self._view(record).to_dict(),
             "files_preserved": True,
@@ -206,19 +201,17 @@ class ModelCenterService:
     def repair(self, model_id: str) -> dict[str, Any]:
         record = self.registry.require(model_id)
         if record.location and not Path(record.location).exists():
-            raise ModelRegistryError(
-                "cannot repair: model location does not exist"
-            )
+            raise ModelRegistryError("cannot repair: model location does not exist")
         if record.state is ModelLifecycleState.BROKEN:
-            record = self.registry.transition(
-                model_id, ModelLifecycleState.REGISTERED
-            )
+            record = self.registry.transition(model_id, ModelLifecycleState.REGISTERED)
         result = self.verify(model_id)
         result["state"] = record.state.value
         result["repaired"] = result["ok"]
         return result
 
-    def _view(self, record: ModelRecord) -> ModelCenterModel:
+    def _view(
+        self, record: ModelRecord, *, default_health: str = "healthy"
+    ) -> ModelCenterModel:
         descriptor = record.descriptor
         evaluation = self.evaluations.summary(descriptor.model_id)
         health = str(record.health.get("status") or "").lower()
@@ -226,7 +219,7 @@ class ModelCenterService:
             health = (
                 "unhealthy"
                 if record.state is ModelLifecycleState.BROKEN
-                else "healthy"
+                else default_health
             )
         scores = {
             "reasoning": _LEVEL_SCORE[descriptor.reasoning_level],
@@ -246,7 +239,8 @@ class ModelCenterService:
             capability_scores=scores,
             evaluation=evaluation.to_dict() if evaluation else None,
             location=record.location,
-            recoverable=record.state in {
+            recoverable=record.state
+            in {
                 ModelLifecycleState.BROKEN,
                 ModelLifecycleState.PARTIAL,
             },

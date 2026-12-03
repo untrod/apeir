@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from nous_runtime.api.developer_routes import handle_developer_model_lab
 from nous_runtime.cli.provider_setup import (
     load_providers_from_config,
     register_provider_from_config,
@@ -51,6 +52,29 @@ def _models():
     return {
         record.descriptor.model_id for record in gateway_service.get().registry.list()
     }
+
+
+def test_studio_model_lab_tracks_gateway_models_without_probing(
+    configured_workspace, monkeypatch
+):
+    from nous_runtime.provider.adapters.openai import OpenAIProvider
+
+    monkeypatch.setattr(
+        OpenAIProvider, "health", lambda *_: pytest.fail("Model Lab must not probe")
+    )
+
+    def displayed_models():
+        response = handle_developer_model_lab()
+        assert response["ok"] is True
+        return {
+            model["model_id"]: model["health"] for model in response["data"]["models"]
+        }
+
+    assert displayed_models() == {"example/original-model": "unknown"}
+    assert handle_update_provider("example", {"model": "updated-model"})["ok"] is True
+    assert displayed_models() == {"example/updated-model": "unknown"}
+    assert handle_delete_provider("example")["ok"] is True
+    assert displayed_models() == {}
 
 
 def test_create_cannot_replace_a_connection_added_by_another_client(

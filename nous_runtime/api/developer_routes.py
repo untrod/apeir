@@ -417,10 +417,23 @@ def handle_developer_proposal_action(
 def handle_developer_model_lab(params: dict[str, Any] | None = None) -> dict[str, Any]:
     from nous_runtime.api.routes import handle_usage_summary
     from nous_runtime.model_runtime.center import ModelCenterService
+    from nous_runtime.model_runtime.factory import gateway_service
     from nous_runtime.model_runtime.observation_store import ModelObservationStore
 
     root = _workspace()
-    center = ModelCenterService(root).snapshot()
+    gateway = gateway_service.get(required=False)
+    configured_models = (
+        [
+            record
+            for record in gateway.registry.list()
+            if record.descriptor.metadata.get("legacy_provider") is True
+        ]
+        if gateway is not None
+        else []
+    )
+    center = ModelCenterService(root).snapshot(
+        configured_provider_models=configured_models
+    )
     observations = ModelObservationStore(str(root))
     try:
         rankings = observations.get_model_rankings(min_samples=1, limit=50)
