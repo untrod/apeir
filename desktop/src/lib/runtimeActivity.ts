@@ -27,7 +27,7 @@ export function runtimeActivityLabel(event: ActivityEvent, locale: ActivityLocal
   const iteration = typeof payload.iteration === "number" && payload.iteration > 0 ? payload.iteration : null;
   const turn = iteration ? t(` · iteration ${iteration}`, ` · 第 ${iteration} 轮`) : "";
   const path = textField(payload.path);
-  const started = (name: string) => t(`Using ${name}`, `正在调用 ${name}`);
+  const started = (name: string) => t(`Calling ${name}`, `开始调用 ${name}`);
   const result = () => {
     const skill = textField(payload.skill_id);
     if (payload.ok === true && tool === "skill_load" && skill) {
@@ -60,7 +60,7 @@ export function runtimeActivityLabel(event: ActivityEvent, locale: ActivityLocal
       const input = record(payload.input_manifest);
       const messages = typeof input.message_count === "number" && Number.isSafeInteger(input.message_count) && input.message_count > 0
         ? t(` · ${input.message_count} input messages`, ` · ${input.message_count} 条输入消息`) : "";
-      return (selected ? t(`Requesting ${selected}`, `正在请求 ${selected}`) : t("Requesting model", "正在请求模型")) + turn + messages;
+      return (selected ? t(`Started request to ${selected}`, `开始请求 ${selected}`) : t("Started model request", "开始请求模型")) + turn + messages;
     }
     case "model.invocation.completed": return model + turn + t(" completed", " 已返回");
     case "model.invocation.failed": return model + turn + t(" failed", " 调用失败");
@@ -81,7 +81,7 @@ export function runtimeActivityLabel(event: ActivityEvent, locale: ActivityLocal
     case "work.verifying":
     case "review.started": return t("Checking the result", "正在核验结果");
     case "review.completed": return payload.approved === false ? t("Review found gaps", "核查发现遗漏") : t("Review completed", "核查已结束");
-    case "verification.completed": return payload.accepted === true ? t("Verification passed", "核验通过") : payload.accepted === false ? t("Verification needs attention", "核验需处理") : t("Verification UNKNOWN", "核验结果未知");
+    case "verification.completed": return payload.accepted === true ? t("Response checks passed", "响应检查通过") : payload.accepted === false ? t("Response needs review", "响应需检查") : t("Verification UNKNOWN", "核验结果未知");
     case "work.waiting_approval":
     case "run.waiting_approval":
     case "approval.required":

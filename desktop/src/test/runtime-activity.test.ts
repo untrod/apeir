@@ -46,8 +46,8 @@ describe("runtime activity summary", () => {
     const approval = { event_type: "work.waiting_approval" };
     const summary = summarizeRuntimeActivity([request, call, read, pending, approval, approval], "zh");
     expect(summary.recent).toEqual([
-      "正在请求 deepseek/flash · 第 1 轮 · 3 条输入消息",
-      "正在调用 read_file",
+      "开始请求 deepseek/flash · 第 1 轮 · 3 条输入消息",
+      "开始调用 read_file",
       "已读取 src/main.py · 第 4–8 行",
       "propose_files 等待审批",
       "等你审批",
