@@ -74,6 +74,16 @@ describe("unsupported Chat attachments", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it("flushes a cleared draft when the page reloads before the save timer", () => {
+    localStorage.setItem("nous_draft_reload-test", "Existing draft");
+    render(<Composer {...props} conversationId="reload-test" />);
+    const input = screen.getByRole("textbox");
+    expect(input).toHaveValue("Existing draft");
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent(window, new Event("pagehide"));
+    expect(localStorage.getItem("nous_draft_reload-test")).toBeNull();
+  });
+
   it("only shows supported controls when composing a Chat request", () => {
     render(<Composer {...props} extendedConstraintsSupported={false} />);
     expect(screen.queryByTitle("Constraints")).not.toBeInTheDocument();

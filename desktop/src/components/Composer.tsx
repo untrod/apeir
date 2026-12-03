@@ -102,10 +102,13 @@ export function Composer({
 
   // Persist draft
   useEffect(() => {
-    const timer = setInterval(() => saveDraft(conversationId, text), 2000);
+    const flush = () => saveDraft(conversationId, text);
+    const timer = setInterval(flush, 2000);
+    window.addEventListener("pagehide", flush);
     return () => {
       clearInterval(timer);
-      saveDraft(conversationId, text);
+      window.removeEventListener("pagehide", flush);
+      flush();
     };
   }, [conversationId, text]);
 
