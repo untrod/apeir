@@ -97,7 +97,7 @@ function MessageBubble({
 
       {msg.traceId && (
         <button type="button" onClick={() => onTraceClick(msg.traceId!)} style={{ marginTop: 4, fontSize: typo.xs, color: colors.accent, cursor: "pointer", textDecoration: "underline", paddingLeft: space.sm, background: "none", border: 0 }}>
-          {locale === "zh" ? "查看调用详情" : "View trace"}
+          {locale === "zh" ? "查看调用详情" : "View trace →"}
         </button>
       )}
       {msg.runId && !isUser && <button onClick={() => onContextClick(msg.runId!)} style={{ ...btnSecondary, marginTop: space.sm }}>{locale === "zh" ? "检查模型输入" : "Inspect model input"}</button>}
