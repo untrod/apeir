@@ -64,7 +64,7 @@ def test_workspace_preview_cannot_render_another_file_through_an_alias(
     assert "only open this directly" not in str(result)
 
 
-@pytest.mark.parametrize("reserved", [".nous", ".git", "nested/.NOUS"])
+@pytest.mark.parametrize("reserved", [".nous", ".git", "nested/.NOUS", ".apeir"])
 def test_workspace_file_api_keeps_private_state_out_of_ordinary_context(
     tmp_path, monkeypatch, reserved
 ):
@@ -93,6 +93,27 @@ def test_developer_route_contract_is_registered():
         "POST",
         "/api/v1/developer/experiments/{experiment_id}/evaluate",
     ) in DEVELOPER_ROUTES
+
+
+def test_global_file_search_only_indexes_admitted_project_files(tmp_path, monkeypatch):
+    from nous_runtime.api.routes import handle_global_search
+
+    root = tmp_path / "project"
+    root.mkdir()
+    monkeypatch.setenv("NOUS_WORKSPACE_ROOT", str(root))
+    (root / "notes.txt").write_text("SHARED_SEARCH_MARKER")
+    (root / "evaluation.db").write_text("SHARED_SEARCH_MARKER")
+    (root / ".apeir").mkdir()
+    (root / ".apeir" / "usage.sqlite3").write_text("SHARED_SEARCH_MARKER")
+    result = handle_global_search("SHARED_SEARCH_MARKER", scope="files")
+    assert [item["path"] for item in result["data"]["results"]] == ["notes.txt"]
+
+    try:
+        (root / "notes-alias.txt").symlink_to(root / "notes.txt")
+    except OSError as exc:
+        pytest.skip(f"Symbolic links unavailable: {exc}")
+    result = handle_global_search("notes-alias", scope="files")
+    assert result["data"]["results"] == []
 
 
 def test_run_center_reads_canonical_event_stream(tmp_path, monkeypatch):

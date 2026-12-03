@@ -230,6 +230,10 @@ the saved file path and available line range. **Inspect model input** shows what
 was prepared for a model call. APEIR reads Run events every 500 ms plus request
 latency. Incremental answer text is unavailable on the current Kernel path.
 
+Project browsing and search skip Runtime-owned state under `.apeir`, `.nous`
+and the legacy root-level evaluation and experience databases. Their supported
+views are Usage, Tasks and Evidence.
+
 对话中的 **实时动态** 会显示模型调用、工具、已读取的文件和行号，以及等待审批的任务。
 打开 **检查模型输入** 可以查看该轮输入的来源记录。
 

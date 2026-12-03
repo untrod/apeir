@@ -26,6 +26,7 @@ from nous_runtime.workspace.isolation import (
     WorkspaceReadLimitError,
     WorkspaceReadUnavailableError,
     _validate_windows_file_components,
+    is_runtime_private_path,
     read_workspace_bytes,
 )
 from nous_runtime.context.exceptions import ContextPermissionError
@@ -41,9 +42,7 @@ MAX_FILE_BYTES = 64 * 1024
 MAX_TOTAL_BYTES = 128 * 1024
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _SUFFIXES = frozenset(_CODE_SUFFIXES) | {".log", ".csv"}
-_PRIVATE_PARTS = frozenset(
-    {".nous", ".git", ".ssh", ".aws", ".azure", ".config", "private", "secrets"}
-)
+_PRIVATE_PARTS = frozenset({".ssh", ".aws", ".azure", ".config", "private", "secrets"})
 _SECRET_NAME = re.compile(
     r"(?:^|[._-])(?:secret|secrets|credentials|password|token|private[_-]?key)(?:[._-]|$)",
     re.IGNORECASE,
@@ -88,7 +87,8 @@ class WorkspaceFileReference:
             except PermissionError:
                 raise SelectedInputError("windows_source_alias_refused") from None
         if (
-            any(part.casefold() in _PRIVATE_PARTS for part in parts)
+            is_runtime_private_path(PurePosixPath(self.path))
+            or any(part.casefold() in _PRIVATE_PARTS for part in parts)
             or any(part.casefold().startswith(".env") for part in parts)
             or any(_SECRET_NAME.search(part) for part in parts)
             or PurePosixPath(self.path).suffix.casefold() not in _SUFFIXES

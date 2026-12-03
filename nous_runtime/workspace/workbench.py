@@ -48,6 +48,7 @@ _UNITTEST_BOOTSTRAP = (
 _IGNORED = {
     ".git",
     ".nous",
+    ".apeir",
     ".venv",
     "venv",
     "node_modules",
