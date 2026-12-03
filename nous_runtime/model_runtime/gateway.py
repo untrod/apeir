@@ -280,6 +280,18 @@ class ModelGateway:
                 ):
                     self._cost_controller.mark_dispatched(reservation)
                 dispatched = True
+                if request._on_dispatch is not None and not (
+                    reservation is not None and reservation.replayed
+                ):
+                    try:
+                        request._on_dispatch(
+                            model_id, candidate_provider_id, attempt_number
+                        )
+                    except Exception:
+                        # Observing dispatch must not alter the admitted request.
+                        logging.getLogger(__name__).debug(
+                            "Model dispatch observer did not record the event"
+                        )
 
             try:
                 descriptor, instance = self._resolve_candidate(
@@ -372,7 +384,11 @@ class ModelGateway:
                         self._active[request.request_id] = adapter
                         response = await asyncio.wait_for(
                             adapter.invoke(
-                                replace(guarded_request, _input_admission=None),
+                                replace(
+                                    guarded_request,
+                                    _input_admission=None,
+                                    _on_dispatch=None,
+                                ),
                                 descriptor,
                                 instance,
                             ),

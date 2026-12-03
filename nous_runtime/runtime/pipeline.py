@@ -808,6 +808,16 @@ class RuntimePipeline:
                     "builtin_fallback": False,
                     "result": result,
                 }
+            if product == "chat":
+                return {
+                    "ok": False,
+                    "status": "failed",
+                    "agent": "runtime.product",
+                    "capability": product,
+                    "reason": "No configured model can satisfy this request. Enable a compatible model in Models or Settings.",
+                    "observation_id": "",
+                    "builtin_fallback": False,
+                }
         capability_id = "mock.echo"
         try:
             from nous_runtime.capability.resolver import execute_capability_observation

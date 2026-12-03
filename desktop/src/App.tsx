@@ -752,7 +752,8 @@ function AppShell() {
       const ready = testConnection();
       ready.then(async reachable => {
         current();
-        if (!active || !reachable) return;
+        if (!active) return;
+        if (!reachable) { entityStore.markModelCatalogUnavailable(); return; }
         await entityStore.hydrate();
         current();
         if (!active) return;
@@ -773,6 +774,8 @@ function AppShell() {
           }
           if (modelsData.status === "fulfilled" && modelsData.value?.models) {
             entityStore.upsertModels(modelsData.value.models as any);
+          } else {
+            entityStore.markModelCatalogUnavailable();
           }
           if (approvalsData.status === "fulfilled" && approvalsData.value?.approvals) {
             entityStore.upsertApprovals(approvalsData.value.approvals as any);
@@ -811,6 +814,7 @@ function AppShell() {
         if (tasksData.status === "fulfilled" && tasksData.value?.tasks) entityStore.upsertTasks(tasksData.value.tasks as any);
         if (nodesData.status === "fulfilled" && Array.isArray(nodesData.value)) entityStore.upsertNodes(nodesData.value as any);
         if (modelsData.status === "fulfilled" && modelsData.value?.models) entityStore.upsertModels(modelsData.value.models as any);
+        else entityStore.markModelCatalogUnavailable();
         if (approvalsData.status === "fulfilled" && approvalsData.value?.approvals) entityStore.upsertApprovals(approvalsData.value.approvals as any);
         if (conversationsData.status === "fulfilled" && conversationsData.value?.conversations) entityStore.upsertConversations(conversationsData.value.conversations);
       } finally { inFlight = false; }

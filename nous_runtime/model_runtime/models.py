@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 import math
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from nous_runtime.model_runtime.errors import ModelRuntimeError
 
@@ -435,6 +435,9 @@ class ModelInstance:
 class ModelRequest:
     task_id: str
     _input_admission: Any = field(default=None, repr=False, compare=False, kw_only=True)
+    _on_dispatch: Callable[[str, str, int], None] | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
     required_capabilities: frozenset[str] = field(default_factory=frozenset)
     required_modalities: frozenset[ModelModality] = field(
         default_factory=lambda: frozenset({ModelModality.TEXT})

@@ -12,7 +12,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { btnSecondary, colors, typo, radius, space, fadeIn } from "../design";
 import { entityStore } from "../store";
-import { useMessages, useActiveTasks, useModels, useNodes, useStoreHydrated, useRuntimeConfigVersion } from "../store";
+import { useMessages, useActiveTasks, useModelCatalogStatus, useModels, useNodes, useStoreHydrated, useRuntimeConfigVersion } from "../store";
 import type { RuntimeEventEnvelope, Conversation, Message as MessageType } from "../store";
 import {
   approvalAction,
@@ -42,7 +42,7 @@ import { ContextInspector } from "./ContextInspector";
 function MessageBubble({
   msg, onCardClick, onTraceClick, onContextClick, onActivityClick, locale = "en",
 }: {
-  msg: { id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; cards?: RuntimeEventEnvelope[] };
+  msg: { id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; providerId?: string; runtimeStatus?: string; cards?: RuntimeEventEnvelope[] };
   onCardClick: (event: RuntimeEventEnvelope) => void;
   onTraceClick: (traceId: string) => void;
   onContextClick: (runId: string) => void;
@@ -50,12 +50,12 @@ function MessageBubble({
   locale?: "en" | "zh";
 }) {
   const isUser = msg.role === "user";
-  const isSystem = msg.role === "system";
+  const isSystem = msg.role === "system" || ["failed", "selected_input_rejected", "ask_approval", "deny", "approval_control_required"].includes(msg.runtimeStatus || "");
 
   if (isSystem) {
     return (
       <div style={{ textAlign: "center", padding: `${space.sm} 0`, fontSize: msg.runId ? typo.sm : typo.xs, color: msg.runId ? colors.textSecondary : colors.textTertiary, overflowWrap: "anywhere" }}>
-        {msg.content}
+        {msg.runtimeStatus === "failed" ? describeRuntimeFailure(msg.content, locale) : msg.content}
         {msg.runId && <div style={{ marginTop: space.sm }}>
           <code>{msg.runId}</code>{" "}
           <button onClick={() => onActivityClick(msg.runId!)} style={btnSecondary}>{locale === "zh" ? "执行记录" : "Execution activity"}</button>
@@ -72,6 +72,7 @@ function MessageBubble({
     }}>
       <div style={{ fontSize: typo.xs, fontWeight: typo.medium, color: colors.textTertiary, marginBottom: 4, paddingLeft: isUser ? 0 : space.sm, paddingRight: isUser ? space.sm : 0 }}>
         {isUser ? locale === "zh" ? "你" : "You" : "APEIR"}
+        {msg.providerId && !isUser && !msg.modelId?.startsWith(msg.providerId + "/") && <span style={{ fontWeight: typo.normal }}>{" · "}{msg.providerId}</span>}
         {msg.modelId && !isUser && <span style={{ fontWeight: typo.normal }}>{" · "}{msg.modelId}</span>}
       </div>
       <div style={{
@@ -246,7 +247,15 @@ type ChatViewProps = {
 
 export function ChatView(props: ChatViewProps) {
   const connectionVersion = useRuntimeConfigVersion();
-  return <ChatSession key={JSON.stringify([connectionVersion, props.conversationId || ""])} {...props} />;
+  const opened = useRef<{ version: number; id: string } | null>(null);
+  const { conversationId, onConversationCreated } = props;
+  const onCreated = useCallback((id: string) => {
+    if (!conversationId) opened.current = { version: connectionVersion, id };
+    onConversationCreated?.(id);
+  }, [conversationId, connectionVersion, onConversationCreated]);
+  // The server's first conversation ID is assigned to the same composer.
+  const isFirstConversation = opened.current?.version === connectionVersion && opened.current.id === conversationId;
+  return <ChatSession key={JSON.stringify([connectionVersion, isFirstConversation ? "" : conversationId || ""])} {...props} onConversationCreated={onCreated} />;
 }
 
 function ChatSession({
@@ -258,11 +267,13 @@ function ChatSession({
   const messages = useMessages(conversationId || "");
   const activeTasks = useActiveTasks();
   const models = useModels();
+  const modelCatalogStatus = useModelCatalogStatus();
+  const needsModel = modelCatalogStatus === "ready" && !models.some(model => model.state === "enabled");
   const nodes = useNodes();
   const hydrated = useStoreHydrated();
 
   const [localMessages, setLocalMessages] = useState<Array<{
-    id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; cards?: RuntimeEventEnvelope[];
+    id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; providerId?: string; runtimeStatus?: string; cards?: RuntimeEventEnvelope[];
   }>>([]);
   const [loading, setLoading] = useState(false);
   const [streaming, setStreaming] = useState(false);
@@ -347,7 +358,7 @@ function ChatSession({
     ...messages.map((m) => ({
       id: m.id, role: m.role, content: m.content,
       timestamp: m.created_at, traceId: m.trace_id,
-      modelId: m.model_id, runId: m.run_id, cards: m.cards,
+      modelId: m.model_id, providerId: m.provider_id, runtimeStatus: m.runtime_status, runId: m.run_id, cards: m.cards,
     })),
     ...localMessages,
   ].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
@@ -418,14 +429,8 @@ function ChatSession({
         workspaceFile ? [{ path: workspaceFile.path, sha256: workspaceFile.sha256 }] : undefined,
       );
       if (!isCurrent()) return;
-      if (result.status === "failed" || result.status === "selected_input_rejected") {
-        throw new Error(describeRuntimeFailure(result.message || ""));
-      }
-      if (result.status === "waiting_approval" && result.result?.proposal_id) onProposalCreated?.(result.result.proposal_id);
-      if (result.conversation_id && result.conversation_id !== conversationId) {
-        onConversationCreated?.(result.conversation_id);
-      }
-      const content = result.message || "Runtime completed without a text response.";
+      const failed = result.status === "failed" || result.status === "selected_input_rejected";
+      const content = failed ? describeRuntimeFailure(result.message || "", locale) : result.message || (locale === "zh" ? "运行已结束，未返回正文。" : "Runtime completed without a text response.");
       const traceId = result?.trace_id;
       const runId = result?.run_id || requestId;
       let terminalEvents: RuntimeEventEnvelope[] = [];
@@ -442,7 +447,9 @@ function ChatSession({
       const asstMsg = {
         id: `a_${Date.now()}`, role: "assistant", content,
         timestamp: new Date().toISOString(), traceId, runId,
-        modelId: constraints.model_id || "default",
+        modelId: result.model_id,
+        providerId: result.provider_id,
+        runtimeStatus: result.status,
         cards: terminalEvents.filter((event) =>
           event.event_type.startsWith("approval.")
           || event.event_type.startsWith("artifact.")
@@ -450,11 +457,15 @@ function ChatSession({
         ),
       };
       setLocalMessages((prev) => [...prev, asstMsg]);
+      if (result.status === "waiting_approval" && result.result?.proposal_id) onProposalCreated?.(result.result.proposal_id);
+      if (result.conversation_id && result.conversation_id !== conversationId) {
+        onConversationCreated?.(result.conversation_id);
+      }
     } catch (err: any) {
       if (!isCurrent() || err?.name === "AbortError") return;
       setLocalMessages((prev) => [...prev, {
         id: `e_${Date.now()}`, role: "system",
-        content: `Error: ${err instanceof Error ? err.message : "Request failed"}`,
+        content: (locale === "zh" ? "请求失败 · " : "Error: ") + describeRuntimeFailure(err instanceof Error ? err.message : "", locale),
         runId: requestId,
         timestamp: new Date().toISOString(),
       }]);
@@ -469,7 +480,7 @@ function ChatSession({
         }
       }
     }
-  }, [conversationId, onConversationCreated, workspaceFile, readOnly, onProposalCreated, currentView, activeRunId, recordStoppedWait]);
+  }, [conversationId, onConversationCreated, workspaceFile, readOnly, onProposalCreated, currentView, activeRunId, recordStoppedWait, locale]);
 
   const handleStop = useCallback(() => {
     if (!currentView() || !abortRef.current || abortRef.current.signal.aborted) return;
@@ -489,9 +500,8 @@ function ChatSession({
       }}>
         <h1 style={{ fontSize: typo.lg, fontWeight: typo.semibold, color: colors.text, margin: 0 }}>APEIR</h1>
         {readOnly && <span style={{ fontSize: typo.xs, color: colors.textSecondary }}>{t("Read-only collaboration", "只读协作")}</span>}
-        <span style={{ fontSize: typo.xs, color: colors.textTertiary }}>
-          {!hydrated && !readOnly ? t("Connecting", "连接中") : activeTasks.length > 0 ? t(`${activeTasks.length} active`, `${activeTasks.length} 项进行中`) : models.length ? t(`${models.length} models`, `${models.length} 个模型`) : t("No models configured", "尚未配置模型")}
-        </span>
+        {needsModel && !loading && allMessages.length > 0 && onOpenPanel &&
+          <button style={btnSecondary} onClick={() => onOpenPanel("models")}>{t("Connect a model", "连接模型")}</button>}
         {activeRunId && <button onClick={() => inspectContext(activeRunId)} style={btnSecondary}>{t("Inspect active input", "查看当前输入")}</button>}
       </div>
       {contextView && <ContextInspector locale={locale} {...contextView} onClose={() => setContextView(null)} />}
@@ -512,9 +522,9 @@ function ChatSession({
         ) : allMessages.length === 0 ? (
           <div style={{ display: "grid", placeContent: "center", minHeight: "45%", padding: space.xl, textAlign: "center", gap: space.sm }}>
             <h2 style={{ fontSize: typo.xl, fontWeight: typo.medium, color: colors.text }}>{t("What would you like to work on?", "今天想完成什么？")}</h2>
-            <p style={{ fontSize: typo.sm, color: colors.textSecondary }}>{models.length ? readOnly ? t("Ask about a saved project file.", "分析已保存的项目文件。") : t("Ask a question or describe a task.", "提出问题，或描述你的任务。") : t("Connect a model to start a conversation.", "连接模型后即可开始对话。")}</p>
+            <p style={{ fontSize: typo.sm, color: colors.textSecondary }}>{needsModel ? t("Connect a model to start a conversation.", "连接模型后即可开始对话。") : readOnly ? t("Ask about a saved project file.", "分析已保存的项目文件。") : t("Ask a question or describe a task.", "提出问题，或描述你的任务。")}</p>
             {!readOnly && onOpenPanel && <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: space.sm }}>
-              {!models.length && <button style={btnSecondary} onClick={() => onOpenPanel("models")}>{t("Connect a model", "连接模型")}</button>}
+              {needsModel && <button style={btnSecondary} onClick={() => onOpenPanel("models")}>{t("Connect a model", "连接模型")}</button>}
               <button style={btnSecondary} onClick={() => onOpenPanel("editor")}>{t("Open project files", "打开项目文件")}</button>
               <button style={btnSecondary} onClick={() => onOpenPanel("workflow")}>{t("Open Workflow", "打开工作流")}</button>
             </div>}
@@ -525,7 +535,7 @@ function ChatSession({
           ))
         )}
 
-        {(loading || liveEvents.length > 0) && <RuntimeActivity runId={activeRunId} events={liveEvents} running={loading} connection={eventConnection} locale={locale} inspect={() => inspectContext(activeRunId)} />}
+        {(loading || (liveEvents.length > 0 && activityHistory?.runId !== activeRunId)) && <RuntimeActivity runId={activeRunId} events={liveEvents} running={loading} connection={eventConnection} locale={locale} inspect={() => inspectContext(activeRunId)} />}
         {activityHistory && <section aria-label={t("Recorded execution activity", "原始执行记录")}>
           <button style={btnSecondary} onClick={() => { historyRequest.current += 1; setActivityHistory(null); }}>{t("Close activity", "关闭记录")}</button>
           {activityHistory.loading ? <p role="status">{t("Loading recorded events…", "正在读取执行记录…")}</p> : activityHistory.error ? <p role="alert">{t("Recorded activity unavailable. The task has not been resubmitted.", "执行记录暂不可读取；未重新提交任务。")}</p> : <>
@@ -561,6 +571,7 @@ function ChatSession({
         streaming={streaming}
         stopLabel={t("Stop waiting", "停止等待")}
         models={models}
+        modelCatalogStatus={modelCatalogStatus}
         nodes={nodes}
         conversationId={conversationId}
         readOnly={readOnly}

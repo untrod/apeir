@@ -40,11 +40,15 @@ class ChatRuntime:
             # Runtime has loaded Provider configuration.  Bootstrap is
             # idempotent and RuntimeOrchestrator reuses the same instance.
             from nous_runtime.runtime.bootstrap import NousRuntime
+            from nous_runtime.runtime.no_intelligence import no_intelligence_enabled
 
             NousRuntime.bootstrap(workspace_root=root)
             from nous_runtime.model_runtime.facade import get_gateway_facade
 
-            facade = get_gateway_facade(required=False)
+            if not no_intelligence_enabled():
+                configured = get_gateway_facade(required=False)
+                if configured is not None and configured.gateway.registry.list():
+                    facade = configured
         handlers = {}
         if facade is not None:
             from nous_runtime.model_runtime.bridges import GatewayChatHandler
@@ -206,6 +210,15 @@ class ChatRuntime:
             except Exception as exc:
                 _log.warning("Could not persist project outcome: %s", exc)
         message = response.message
+        model_identity: dict[str, str] = {}
+        execution = response.result.get("execution") or {}
+        model_result = execution.get("result") or {}
+        gateway = model_result.get("gateway") or {}
+        if response.status in {"ok", "waiting_approval"} and not gateway.get("error"):
+            for key in ("model_id", "provider_id"):
+                value = gateway.get(key)
+                if isinstance(value, str) and value.strip():
+                    model_identity[key] = value
         citations = tuple(
             Citation(
                 str(item.get("source_id") or ""),
@@ -225,6 +238,7 @@ class ChatRuntime:
                 task_id=str(response.result.get("task_id") or ""),
                 citations=citations,
                 metadata={
+                    **model_identity,
                     "intent": intent.value,
                     "trace_id": response.trace_id,
                     "runtime_status": response.status,
@@ -241,6 +255,7 @@ class ChatRuntime:
             )
         )
         response_data = response.to_dict()
+        response_data.update(model_identity)
         if project_link:
             response_data["project_execution"] = project_link
         return ChatResponse(

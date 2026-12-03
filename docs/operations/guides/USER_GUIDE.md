@@ -219,8 +219,12 @@ opens a port or silently switches to a cloud Provider.
 “正在处理”表示请求状态，不是对模型内部推理过程的转录。
 事件断线不代表执行已停止；模型回复成功也不代表设备效果已验证。
 
-While Chat is waiting for a reply, **Live activity** shows the latest recorded
-step and its recent history. Look there for the selected model, tool calls,
+Choose a model next to the message box or leave it on **Auto** for the Runtime
+to route. **Live activity** shows where the Runtime dispatched the model
+request. The reply and conversation history keep the model reported in its
+result. If no model can run, Chat reports the reason.
+
+Activity also records tool calls,
 workspace files actually read, and requests waiting for approval. A read shows
 the saved file path and available line range. **Inspect model input** shows what
 was prepared for a model call. APEIR reads Run events every 500 ms plus request

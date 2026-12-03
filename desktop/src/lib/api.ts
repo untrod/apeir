@@ -15,21 +15,21 @@ export interface RuntimeConfig {
   token: string;
 }
 
-export function describeRuntimeFailure(message: string): string {
+export function describeRuntimeFailure(message: string, locale: "en" | "zh" = "en"): string {
   const value = message.trim();
   if (/HTTP 401|Unauthorized/i.test(value)) {
-    return "Provider authentication failed. Update the Provider credential in Settings, then retry.";
+    return locale === "zh" ? "服务商认证失败。请在设置中更新凭据。" : "Provider authentication failed. Update the Provider credential in Settings, then retry.";
   }
   if (/HTTP 402|Payment Required/i.test(value)) {
-    return "The Provider rejected the request because the account has insufficient balance. Recharge this Provider account or select a model backed by a different Provider, then retry.";
+    return locale === "zh" ? "服务商账户余额不足。请充值或选择其他服务商的模型。" : "The Provider rejected the request because the account has insufficient balance. Recharge this Provider account or select a model backed by a different Provider, then retry.";
   }
-  if (/no model route satisfies hard constraints/i.test(value)) {
-    return "No configured model can satisfy this request. Enable a compatible model in Models or Settings.";
+  if (/no model route satisfies hard constraints|no configured model can satisfy/i.test(value)) {
+    return locale === "zh" ? "当前没有可用的模型。请在模型设置中连接或启用兼容模型。" : "No configured model can satisfy this request. Enable a compatible model in Models or Settings.";
   }
   if (/all safe model routes failed/i.test(value)) {
-    return `All eligible model routes failed. ${value}`;
+    return locale === "zh" ? `所有可用模型均调用失败。 ${value}` : `All eligible model routes failed. ${value}`;
   }
-  return value || "Runtime execution failed.";
+  return value || (locale === "zh" ? "运行失败。" : "Runtime execution failed.");
 }
 
 // API Response Types
@@ -383,6 +383,8 @@ export const runPrompt = async (
     status: string;
     trace_id?: string;
     run_id?: string;
+    model_id?: string;
+    provider_id?: string;
     task_promoted?: boolean;
     result?: { proposal_id?: string; approval_request_id?: string };
     data?: { result?: { proposal_id?: string; approval_request_id?: string } };
@@ -1453,6 +1455,7 @@ export function subscribeRunEvents(
     try { connection(); return true; } catch { close(); return false; }
   };
   let afterSequence = Math.max(0, options.afterSequence || 0);
+  let runSeen = false;
   const intervalMs = Math.max(250, options.intervalMs || 1000);
 
   const poll = async () => {
@@ -1461,6 +1464,7 @@ export function subscribeRunEvents(
     try {
       const page = await fetchRunEvents(runId, afterSequence);
       if (!current()) return;
+      runSeen = true;
       for (const event of page.events) {
         if (!current()) return;
         onEvent(normalizeRuntimeEvent(event));
@@ -1468,8 +1472,11 @@ export function subscribeRunEvents(
       if (!current()) return;
       afterSequence = page.next_after_sequence;
       options.onStatus?.("live");
-    } catch {
-      if (current()) options.onStatus?.("reconnecting");
+    } catch (error) {
+      // The reader may start just before the POST creates its Run.
+      if (current() && (runSeen || !(error instanceof ApiError && error.code === "NOUS_NOT_FOUND"))) {
+        options.onStatus?.("reconnecting");
+      }
     } finally {
       polling = false;
       if (current() && isPageVisible()) timer = window.setTimeout(poll, intervalMs);

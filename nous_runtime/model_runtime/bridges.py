@@ -389,6 +389,15 @@ class GatewayChatHandler:
                 )
             gateway_request = GatewayRequest(
                 operation=GatewayOperation.CHAT,
+                _on_dispatch=lambda model_id, provider_id, attempt: emit(
+                    "model.invocation.dispatched",
+                    {
+                        "iteration": iteration + 1,
+                        "model_id": model_id,
+                        "provider_id": provider_id,
+                        "attempt": attempt,
+                    },
+                ),
                 execution=GatewayExecutionContext(
                     task_id=request_id,
                     agent_id="nous.workspace-agent" if tools else "nous.chat",

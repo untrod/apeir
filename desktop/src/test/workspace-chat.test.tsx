@@ -184,7 +184,8 @@ describe("workspace collaboration through the existing Chat Runtime", () => {
     vi.mocked(runPrompt).mockResolvedValue({ conversation_id: "", status: "failed", message: "Kernel unavailable" });
     render(<ChatView readOnly onCardClick={vi.fn()} onTraceClick={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Send read-only request" }));
-    expect(await screen.findByText("Error: Kernel unavailable")).toBeInTheDocument();
+    expect(await screen.findByText("Kernel unavailable", { exact: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Execution activity" })).toBeInTheDocument();
     expect(runPrompt).toHaveBeenCalledTimes(1);
   });
 

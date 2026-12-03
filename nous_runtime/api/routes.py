@@ -1759,6 +1759,8 @@ def handle_chat_runtime(
                 "status": response.status,
                 "message": response.message,
                 "trace_id": response.trace_id,
+                "model_id": response.data.get("model_id", ""),
+                "provider_id": response.data.get("provider_id", ""),
                 "run_id": str(
                     response.data.get("run_id")
                     or (response.data.get("result") or {}).get("run_id")

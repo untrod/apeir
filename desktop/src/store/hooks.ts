@@ -9,7 +9,7 @@ import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from "
 import { entityStore } from "./entityStore";
 import { fetchUsageSummary, getConfig, getRuntimeConfigVersion, subscribeRuntimeConfig } from "../lib/api";
 import type {
-  EntityId,
+  EntityId, EntityStoreState,
   Conversation, Session, Message,
   Task, Plan, Approval, Artifact, Verification,
   Node, Model, Evidence, UsageRecord, CostSummary,
@@ -199,6 +199,10 @@ export function usePrimaryNode(): Node | null {
 export function useModels(): Model[] {
   const state = useStore();
   return Object.values(state.models).sort((a, b) => a.display_name.localeCompare(b.display_name));
+}
+
+export function useModelCatalogStatus(): EntityStoreState["model_catalog_status"] {
+  return useStore().model_catalog_status;
 }
 
 export function useModel(id: EntityId): Model | null {

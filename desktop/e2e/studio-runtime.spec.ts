@@ -510,7 +510,12 @@ test("Chat stops waiting without claiming backend cancellation or resubmitting t
     submissions += 1; original = String(route.request().postDataJSON().request_id || "");
     try {
       // Hold an actual model-disabled Runtime response, not a fabricated reply.
-      const response = await route.fetch(); received(); await held;
+      const response = await route.fetch();
+      const reply = await response.json();
+      expect(reply.data.status).toBe("failed");
+      expect(reply.data.model_id).toBe("");
+      expect(reply.data.message).toMatch(/no configured model|no model route/i);
+      received(); await held;
       try { await route.fulfill({ response }); } catch (error) { if (!stopped) throw error; }
     } catch (error) { transportError = error; received(); }
     finally { settled(); }

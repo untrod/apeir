@@ -55,6 +55,8 @@ export interface Message extends EntityBase {
   role: MessageRole;
   content: string;
   model_id?: string;
+  provider_id?: string;
+  runtime_status?: string;
   trace_id?: string;
   tokens_used?: number;
   run_id?: EntityId;
@@ -467,6 +469,7 @@ export interface EntityStoreState {
   verifications: Record<EntityId, Verification>;
   nodes: Record<EntityId, Node>;
   models: Record<EntityId, Model>;
+  model_catalog_status: "loading" | "ready" | "unavailable";
   evidence: Record<EntityId, Evidence>;
   usage: Record<EntityId, UsageRecord>;
   usage_accounting: CostSummary;

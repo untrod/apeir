@@ -62,6 +62,11 @@ export function runtimeActivityLabel(event: ActivityEvent, locale: ActivityLocal
         ? t(` · ${input.message_count} input messages`, ` · ${input.message_count} 条输入消息`) : "";
       return (selected ? t(`Started request to ${selected}`, `开始请求 ${selected}`) : t("Started model request", "开始请求模型")) + turn + messages;
     }
+    case "model.invocation.dispatched": {
+      const provider = textField(payload.provider_id);
+      const identity = provider && !model.startsWith(provider + "/") ? provider + " / " + model : model;
+      return t(`Dispatched to ${identity}`, `已发起 ${identity} 调用`) + turn;
+    }
     case "model.invocation.completed": return model + turn + t(" completed", " 已返回");
     case "model.invocation.failed": return model + turn + t(" failed", " 调用失败");
     case "context.input.dispatched": return t("Selected context dispatched", "选定上下文已发出");

@@ -501,6 +501,12 @@ def test_input_manifest_matches_each_real_gateway_turn_and_replays(
     original = adapter.invoke
 
     async def capture(request, descriptor, instance):
+        dispatch = stream.load_events("input-evidence")[-1]
+        assert dispatch.event_type == "model.invocation.dispatched"
+        assert dispatch.payload["model_id"] == descriptor.model_id
+        assert dispatch.payload["provider_id"] == descriptor.provider_id
+        assert dispatch.payload["iteration"] == len(requests) + 1
+        assert request._on_dispatch is None
         requests.append(request)
         adapter.content = (
             {
