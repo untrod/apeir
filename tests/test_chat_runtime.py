@@ -378,3 +378,19 @@ def test_chat_turn_lookup_uses_only_the_authenticated_original_owner(
     )
     monkeypatch.setenv("NOUS_API_SUBJECT", "another")
     assert route_server("GET", path, auth=auth)["ok"] is False
+
+
+def test_chat_cannot_claim_an_existing_run_without_a_chat_turn(tmp_path):
+    from nous_runtime.events import EventStream, RunState
+
+    EventStream(str(tmp_path)).emit_state_change("historical-run", RunState.COMPLETED)
+    orchestrator = FakeOrchestrator()
+    chat = ChatRuntime(str(tmp_path), orchestrator=orchestrator)
+    with pytest.raises(ValueError, match="Original chat request is unavailable"):
+        chat.send(
+            ChatRequest(
+                "Explain the example", "project", "owner", request_id="historical-run"
+            )
+        )
+    assert orchestrator.requests == []
+    assert chat.conversations.list() == []

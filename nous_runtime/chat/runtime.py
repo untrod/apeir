@@ -159,8 +159,11 @@ class ChatRuntime:
                 ensure_ascii=False,
             ).encode()
         ).hexdigest()
-        pipeline = getattr(self.orchestrator, "pipeline", None)
-        original_run = pipeline.events.get_run if pipeline is not None else None
+        original_run = None
+        if request.request_id:
+            from nous_runtime.events import EventStream
+
+            original_run = EventStream(self.root).get_run
         original = self.conversations.claim_chat_turn(
             base_request.request_id,
             digest,
