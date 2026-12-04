@@ -63,6 +63,10 @@ or OpenAPI JSON. Review the source and requested capabilities, then request
 installation. Installation records immutable source bytes, digest and provenance
 through the existing Registry/CAS. An update resets Work enablement and Kernel
 authorization. Embedded credentials are rejected; use protected references.
+Studio accepts one MCP server per configuration. Use separate imports for
+separate servers. MCP configs have no publisher-specified version, so the
+imported revision identifies the exact package digest. Updated content requires
+a new review and the previous version remains in the original evidence.
 Operational endpoint URLs cannot contain credentials, query strings or fragments;
 declare query parameters on the operation instead. Documentation links and schema
 examples are not treated as connection endpoints.
@@ -82,6 +86,18 @@ apeir extension work-enable --help
 
 After the operator has admitted and authorized the exact package, use
 `discover-tools EXTENSION_ID` for an MCP server, then `work-enable EXTENSION_ID`.
+An explicit refresh uses a new operator-chosen identity:
+
+```bash
+apeir extension discover-tools EXTENSION_ID --refresh-id catalog-2 --json
+```
+
+Repeating the current completed discovery identity reads its recorded catalog.
+An older or unresolved identity keeps its original claim. Inspect its receipt
+before deciding to start a new refresh. Refresh still requires a Kernel permit
+and a changed catalog invalidates the tools loaded by an earlier Work. An
+empty catalog removes the previously discovered tools.
+
 Pass `--registry /path/to/project/.nous/extensions` for a specific workspace.
 `work-enable EXTENSION_ID --disabled` stops new Work calls; explicit operator SDK
 calls still follow their own existing Kernel authorization. Revoking that

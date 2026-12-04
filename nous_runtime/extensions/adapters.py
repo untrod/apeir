@@ -531,7 +531,16 @@ class ExtensionInspector:
                     imported_at=datetime.now(timezone.utc).isoformat(),
                     adapter=adapter.name,
                 )
-                return replace(manifest, provenance=provenance).require_valid()
+                # MCP configuration has no publisher version. Bind the import
+                # revision to the exact acquired package, including its files.
+                version = (
+                    "0.0.0+imported." + provenance.digest.removeprefix("sha256:")
+                    if adapter.name == McpConfigAdapter.name
+                    else manifest.version
+                )
+                return replace(
+                    manifest, version=version, provenance=provenance
+                ).require_valid()
         raise UnsupportedExtension(f"no compatible extension format found at {source}")
 
 

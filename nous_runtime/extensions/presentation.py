@@ -7,6 +7,7 @@ nor turns installation/presentation enablement into a Capability grant.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -25,6 +26,9 @@ from nous_runtime.extensions.presentation_contract import (
 )
 from nous_runtime.extensions.registry import ExtensionRegistry
 from nous_runtime.security.private_files import validate_private_database_path
+
+
+_MAX_STUDIO_PACKAGES = 64
 
 
 def _json_object(pairs):
@@ -312,6 +316,14 @@ class StudioExtensionHost:
                 raise ValueError("Unsupported tool protocol")
             if manifest.source_format == "openapi-3" and not manifest.tools:
                 raise ValueError("OpenAPI document declares no supported operations")
+            if manifest.source_format == "mcp-config":
+                if len(manifest.entry_points) != 1:
+                    raise ValueError(
+                        "Studio tool packages require exactly one MCP server"
+                    )
+                manifest = replace(
+                    manifest, version=self.registry.mcp_import_revision(manifest)
+                )
             yield path, manifest
 
     def review(self, source_manifest, *, tool_package=False):
@@ -360,6 +372,19 @@ class StudioExtensionHost:
                 raise PermissionError(
                     "Installed version changed; review the package again"
                 )
+            if not previous:
+                if tool_package:
+                    from nous_runtime.extensions.work_tools import (
+                        work_extension_records,
+                    )
+
+                    installed_count = len(work_extension_records(self.root)["records"])
+                else:
+                    installed_count = len(self.records()[0])
+                if installed_count >= _MAX_STUDIO_PACKAGES:
+                    raise ValueError(
+                        "Studio package limit reached; remove a package before installing another"
+                    )
             self._dependencies(manifest)
             if before_publish is not None:
                 before_publish()
@@ -411,7 +436,7 @@ class StudioExtensionHost:
     def tool_record(self, extension_id):
         from nous_runtime.extensions.work_tools import work_extension_records
 
-        rows = work_extension_records(self.root)
+        rows = work_extension_records(self.root, extension_id=extension_id)
         return next(
             row for row in rows["records"] if row["extension_id"] == extension_id
         )
@@ -508,6 +533,10 @@ class StudioExtensionHost:
             try:
                 manifest = self.registry.verify(extension_id)
                 if "apeir_studio" in manifest.metadata:
+                    if len(result) >= _MAX_STUDIO_PACKAGES:
+                        raise ValueError(
+                            "Studio extension index exceeds its bounded profile"
+                        )
                     result.append(self.record(extension_id))
             except (ValueError, OSError, PermissionError) as error:
                 diagnostics.append(
@@ -517,8 +546,6 @@ class StudioExtensionHost:
                         "reason": type(error).__name__,
                     }
                 )
-        if len(result) > 64:
-            raise ValueError("Studio extension index exceeds its bounded profile")
         return result, diagnostics
 
     def _contribution(self, component, expected_digest):

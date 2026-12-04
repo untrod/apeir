@@ -1114,21 +1114,6 @@ def handle_task_report(task_id: str) -> dict[str, Any]:
 # Conversations — uses conversation.store.ConversationStore (real API)
 
 
-def _get_workspace_and_owner() -> tuple[str, str]:
-    """Resolve workspace_id and owner_id from config."""
-    workspace_id = "default"
-    owner_id = "local-user"
-    try:
-        from nous_runtime.kernel.config import get_config
-
-        cfg = get_config()
-        workspace_id = cfg.data_dir or os.path.join(os.getcwd(), ".nous")
-        owner_id = cfg.server_name or "local-user"
-    except Exception:
-        pass
-    return workspace_id, owner_id
-
-
 def _conversation_message_to_api(message) -> dict[str, Any]:
     metadata = dict(getattr(message, "metadata", {}) or {})
     created_at = str(getattr(message, "created_at", ""))
@@ -1141,6 +1126,9 @@ def _conversation_message_to_api(message) -> dict[str, Any]:
         "content": str(getattr(message, "content", "")),
         "model_id": str(metadata.get("model_id") or ""),
         "provider_id": str(metadata.get("provider_id") or ""),
+        "proposal_id": str(metadata.get("proposal_id") or "")
+        if message.role == "assistant"
+        else "",
         "runtime_status": str(metadata.get("runtime_status") or ""),
         "trace_id": str(metadata.get("trace_id") or getattr(message, "event_id", "")),
         "run_id": str(getattr(message, "run_id", "")),
@@ -1152,125 +1140,161 @@ def _conversation_message_to_api(message) -> dict[str, Any]:
     }
 
 
-def _conversation_to_api(store, conversation) -> dict[str, Any]:
-    conversation_id = str(getattr(conversation, "conversation_id", ""))
-    messages = store.history(conversation_id, limit=1000)
-    updated_at = str(getattr(conversation, "updated_at", ""))
+def _conversation_to_api(record: dict[str, Any]) -> dict[str, Any]:
+    conversation_id = record["conversation_id"]
     return {
         "id": conversation_id,
         "conversation_id": conversation_id,
-        "title": str(getattr(conversation, "title", "") or "New Conversation"),
+        "title": record["title"] or "New Conversation",
         "session_id": conversation_id,
-        "message_count": len(messages),
-        "last_message_at": (
-            str(getattr(messages[-1], "created_at", "")) if messages else updated_at
-        ),
+        "message_count": record.get("message_count", 0),
+        "last_message_at": record.get("last_message_at") or record["updated_at"],
         "pinned": False,
         "archived": False,
         "schema_version": "1.0.0",
-        "created_at": str(getattr(conversation, "created_at", "")),
-        "updated_at": updated_at,
+        "created_at": record["created_at"],
+        "updated_at": record["updated_at"],
     }
 
 
-def handle_list_conversations(params: dict[str, Any] | None = None) -> dict[str, Any]:
+def handle_list_conversations(
+    params: dict[str, Any] | None = None, *, authorization_context=None
+) -> dict[str, Any]:
+    from nous_runtime.conversation.scope import conversation_scope
+    from nous_runtime.conversation.store import ConversationStore
+
     params = params or {}
     page, page_size, _, _ = _parse_pagination(params)
     try:
-        from nous_runtime.conversation.store import ConversationStore
-
-        store = ConversationStore(root=os.environ.get("NOUS_WORKSPACE_ROOT", "."))
-        conversations = store.list(limit=500)
-        conv_dicts = [
-            _conversation_to_api(store, conversation) for conversation in conversations
-        ]
-        result = _paginate(conv_dicts, page, page_size)
-        return ok_response(
-            {"conversations": result["items"], "pagination": result["pagination"]}
+        workspace, owner = conversation_scope(
+            authorization_context, params.get("workspace_id"), local_owner="local-user"
         )
-    except ImportError:
-        return ok_response(
-            {"conversations": [], "pagination": _paginate([], 1, 50)["pagination"]}
+        store = ConversationStore(os.environ.get("NOUS_WORKSPACE_ROOT", "."))
+        conversations, total = store.list_summaries(
+            workspace_id=workspace,
+            owner_id=owner,
+            limit=page_size,
+            offset=(page - 1) * page_size,
         )
-    except Exception as e:
-        return err_response("NOUS_INTERNAL_ERROR", str(e))
+    except ValueError as exc:
+        return err_response("NOUS_INVALID_REQUEST", str(exc))
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    return ok_response(
+        {
+            "conversations": [_conversation_to_api(item) for item in conversations],
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1,
+            },
+        }
+    )
 
 
-def handle_create_conversation(body: dict) -> dict[str, Any]:
-    workspace_id, owner_id = _get_workspace_and_owner()
+def handle_create_conversation(
+    body: dict, *, authorization_context=None
+) -> dict[str, Any]:
+    from nous_runtime.conversation.scope import conversation_scope
+    from nous_runtime.conversation.store import ConversationStore
+
     try:
-        from nous_runtime.conversation.store import ConversationStore
-
-        store = ConversationStore(root=os.environ.get("NOUS_WORKSPACE_ROOT", "."))
-        conv = store.create(
-            workspace_id=workspace_id,
-            owner_id=owner_id,
-            title=body.get("title") or "",
+        workspace, owner = conversation_scope(
+            authorization_context, body.get("workspace_id"), local_owner="local-user"
         )
-        return ok_response(_conversation_to_api(store, conv))
-    except ImportError:
-        import uuid
-
-        return ok_response(
-            {
-                "conversation_id": f"conv_{uuid.uuid4().hex[:12]}",
-                "title": body.get("title"),
-                "created_at": "",
-                "message_count": 0,
-            }
+        store = ConversationStore(os.environ.get("NOUS_WORKSPACE_ROOT", "."))
+        conversation = store.create(
+            workspace, owner, title=str(body.get("title") or "")
         )
-    except Exception as e:
-        return err_response("NOUS_INTERNAL_ERROR", str(e))
+    except ValueError as exc:
+        return err_response("NOUS_INVALID_REQUEST", str(exc))
+    return ok_response(_conversation_to_api(conversation.to_dict()))
 
 
-def handle_get_conversation(conversation_id: str) -> dict[str, Any]:
+def handle_get_conversation(
+    conversation_id: str,
+    params: dict[str, Any] | None = None,
+    *,
+    authorization_context=None,
+) -> dict[str, Any]:
+    from nous_runtime.conversation.scope import conversation_scope
+    from nous_runtime.conversation.store import ConversationStore
+
+    params = params or {}
     try:
-        from nous_runtime.conversation.store import ConversationStore
-
-        store = ConversationStore(root=os.environ.get("NOUS_WORKSPACE_ROOT", "."))
-        conv = store.get(conversation_id)
-        if not conv:
-            return err_response(
-                "NOUS_NOT_FOUND", f"Conversation {conversation_id} not found"
-            )
-        data = _conversation_to_api(store, conv)
-        data["temporary_memory"] = store.conversation_memory_disabled(conversation_id)
-        data["messages"] = [
-            _conversation_message_to_api(message)
-            for message in store.history(conversation_id, limit=1000)
-        ]
-        return ok_response(data)
-    except ImportError:
-        return err_response(
-            "NOUS_NOT_FOUND", f"Conversation {conversation_id} not found"
+        workspace, owner = conversation_scope(
+            authorization_context, params.get("workspace_id"), local_owner="local-user"
         )
-    except Exception as e:
-        return err_response("NOUS_INTERNAL_ERROR", str(e))
+        limit = max(1, min(1000, int(params.get("limit", 1000))))
+        before = int(params["before_sequence"]) if "before_sequence" in params else None
+        if before is not None and not 1 <= before <= 2**63 - 1:
+            raise ValueError("Invalid message cursor")
+    except (TypeError, ValueError) as exc:
+        return err_response("NOUS_INVALID_REQUEST", str(exc))
+    store = ConversationStore(os.environ.get("NOUS_WORKSPACE_ROOT", "."))
+    result = store.history_page(
+        conversation_id,
+        workspace_id=workspace,
+        owner_id=owner,
+        limit=limit,
+        before_sequence=before,
+    )
+    if result is None:
+        return err_response("NOUS_NOT_FOUND", "Conversation is unavailable")
+    record, messages, next_before = result
+    return ok_response(
+        {
+            **_conversation_to_api(record),
+            "temporary_memory": bool(record["temporary_memory"]),
+            "messages": [_conversation_message_to_api(message) for message in messages],
+            "next_before_sequence": next_before,
+        }
+    )
 
 
-def handle_create_message(conversation_id: str, body: dict) -> dict[str, Any]:
+def handle_create_message(
+    conversation_id: str,
+    body: dict,
+    params: dict[str, Any] | None = None,
+    *,
+    authorization_context=None,
+) -> dict[str, Any]:
+    from nous_runtime.conversation.models import ConversationMessage
+    from nous_runtime.conversation.scope import conversation_scope
+    from nous_runtime.conversation.store import ConversationStore
+
     content = body.get("content", "")
-    if not content:
+    if not isinstance(content, str) or not content.strip():
         return err_response("NOUS_VALIDATION_ERROR", "content is required")
-    role = body.get("role", "user")
-    try:
-        from nous_runtime.conversation.models import ConversationMessage
-        from nous_runtime.conversation.store import ConversationStore
-
-        store = ConversationStore(root=os.environ.get("NOUS_WORKSPACE_ROOT", "."))
-        message = store.append(ConversationMessage(conversation_id, role, content))
-        return ok_response(_conversation_message_to_api(message))
-    except ImportError:
-        return ok_response(
-            {
-                "conversation_id": conversation_id,
-                "role": role,
-                "content": content,
-                "timestamp": "",
-            }
+    if body.get("role", "user") != "user":
+        return err_response(
+            "NOUS_VALIDATION_ERROR", "Clients may append user messages only"
         )
-    except Exception as e:
-        return err_response("NOUS_INTERNAL_ERROR", str(e))
+    try:
+        workspace, owner = conversation_scope(
+            authorization_context,
+            (params or {}).get("workspace_id") or body.get("workspace_id"),
+            local_owner="local-user",
+        )
+        store = ConversationStore(os.environ.get("NOUS_WORKSPACE_ROOT", "."))
+        if store.get(conversation_id, workspace_id=workspace, owner_id=owner) is None:
+            return err_response("NOUS_NOT_FOUND", "Conversation is unavailable")
+        message = store.append(ConversationMessage(conversation_id, "user", content))
+    except ValueError as exc:
+        return err_response("NOUS_INVALID_REQUEST", str(exc))
+    except KeyError:
+        return err_response("NOUS_NOT_FOUND", "Conversation is unavailable")
+    return ok_response(_conversation_message_to_api(message))
+
+
+CONVERSATION_SCOPED_ROUTES = {
+    handle_list_conversations,
+    handle_create_conversation,
+    handle_get_conversation,
+    handle_create_message,
+}
 
 
 # Inspector

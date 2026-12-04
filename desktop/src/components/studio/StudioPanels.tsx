@@ -26,7 +26,7 @@ export type PanelContribution = {
   preferredDock?: "bottom";
   render: (props: PanelProps) => React.ReactNode;
 };
-export type PanelNavigation = { requestId: string; credentialProviderId?: string; workflowRunId?: string; conversationId?: string; filePath?: string; newFilePath?: string; workspaceFile?: { path: string; sha256: string; controller?: string } };
+export type PanelNavigation = { requestId: string; credentialProviderId?: string; workflowRunId?: string; conversationId?: string; proposalId?: string; filePath?: string; newFilePath?: string; workspaceFile?: { path: string; sha256: string; controller?: string } };
 export type PanelProps = { navigation?: PanelNavigation; config?: unknown; updateConfig: (config: unknown) => void; saveLayout: () => void; isVisible: () => boolean; locale: "en" | "zh"; onDraftChange: (dirty: boolean) => void; onDraftSnapshot: (drafts: WorkbenchDraft[]) => void; hasOtherDrafts?: () => boolean; open: (type: string, navigation?: PanelNavigation) => void; inspect: (view: DrawerView) => void };
 export const PANEL_GROUPS = [
   { id: "overview", en: "Overview", zh: "概览", icon: "dashboard", primary: "dashboard", types: ["dashboard", "usage"] },

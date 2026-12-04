@@ -84,3 +84,18 @@ def test_windows_unrelated_lock_error_is_not_retried(tmp_path, monkeypatch):
     assert caught.value.errno == errno.EBADF
     assert calls == [(2, 1)]
     assert clock[0] == 0 and sleeps == []
+
+
+def test_windows_nonblocking_contention_does_not_wait_or_unlock(tmp_path, monkeypatch):
+    calls = []
+
+    def operation(fd, mode, size):
+        calls.append((mode, size))
+        raise OSError(errno.EACCES, "Already owned")
+
+    clock, sleeps = windows_lock(monkeypatch, operation)
+    with pytest.raises(locking.LockTimeoutError):
+        with locking.file_lock(tmp_path / "execution.lock", blocking=False):
+            pytest.fail("The current owner still holds the lock")
+    assert calls == [(2, 1)]
+    assert clock[0] == 0 and sleeps == []

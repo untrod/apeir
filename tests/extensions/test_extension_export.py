@@ -44,7 +44,9 @@ def _skill_package(root: Path) -> Path:
     return root
 
 
-def test_agent_skill_export_is_lossless_and_round_trips_without_authority(tmp_path: Path):
+def test_agent_skill_export_is_lossless_and_round_trips_without_authority(
+    tmp_path: Path,
+):
     registry = ExtensionRegistry(tmp_path / "registry")
     source_manifest = registry.install(_skill_package(tmp_path / "portable-skill"))
 
@@ -56,12 +58,17 @@ def test_agent_skill_export_is_lossless_and_round_trips_without_authority(tmp_pa
 
     assert result.compatibility.status == "lossless"
     exported = Path(result.package_path)
-    assert (exported / "references" / "指南.md").read_text(encoding="utf-8") == "参考资料"
-    report = json.loads((exported / "NOUS_EXPORT_REPORT.json").read_text(encoding="utf-8"))
+    assert (exported / "references" / "指南.md").read_text(
+        encoding="utf-8"
+    ) == "参考资料"
+    report = json.loads(
+        (exported / "NOUS_EXPORT_REPORT.json").read_text(encoding="utf-8")
+    )
     report_schema = json.loads(
-        (Path(__file__).parents[2] / "spec/extensions/v1/extension-export-report.schema.json").read_text(
-            encoding="utf-8"
-        )
+        (
+            Path(__file__).parents[2]
+            / "spec/extensions/v1/extension-export-report.schema.json"
+        ).read_text(encoding="utf-8")
     )
     validate(report, report_schema)
     assert report["lossy_fields"] == []
@@ -71,8 +78,13 @@ def test_agent_skill_export_is_lossless_and_round_trips_without_authority(tmp_pa
     assert canonical_semantics(imported_again) == canonical_semantics(source_manifest)
     second_registry = ExtensionRegistry(tmp_path / "second-registry")
     second_registry.install(exported)
-    assert second_registry.get_record(source_manifest.extension_id)["authority"] == "none"
-    assert second_registry.get_record(source_manifest.extension_id)["granted_capabilities"] == []
+    assert (
+        second_registry.get_record(source_manifest.extension_id)["authority"] == "none"
+    )
+    assert (
+        second_registry.get_record(source_manifest.extension_id)["granted_capabilities"]
+        == []
+    )
 
 
 def test_lossy_security_and_executor_fields_are_reported_not_embedded(tmp_path: Path):
@@ -353,11 +365,12 @@ def test_mcp_export_rebuilds_redacted_config_and_round_trips(tmp_path: Path):
     assert "must-never-export" not in exported_text
     assert "API_TOKEN" in exported_text
     reimported = ExtensionInspector().inspect(result.package_path)
+    assert reimported.version != original.version
     assert canonical_semantics(reimported) == canonical_semantics(original)
     report = json.loads(
-        Path(result.package_path).with_name(
-            "local.mcp.nous-export-report.json"
-        ).read_text(encoding="utf-8")
+        Path(result.package_path)
+        .with_name("local.mcp.nous-export-report.json")
+        .read_text(encoding="utf-8")
     )
     assert report["target_format"] == "mcp-config"
     assert report["target_import_authority"] == "none"

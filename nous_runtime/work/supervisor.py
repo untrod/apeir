@@ -23,14 +23,10 @@ from nous_runtime.work.components import (
     build_work_components,
 )
 from nous_runtime.work.models import WorkSnapshot
-from nous_runtime.work.runtime import WorkHarness
+from nous_runtime.work.runtime import WorkAlreadyRunning, WorkHarness, work_execution
 
 
 ComponentFactory = Callable[[Path, WorkSnapshot], WorkExecutionComponents]
-
-
-class WorkAlreadyRunning(RuntimeError):
-    """Raised when a second worker tries to own the same durable Work run."""
 
 
 class WorkSupervisor:
@@ -62,6 +58,7 @@ class WorkSupervisor:
         completion_criteria: tuple[str, ...] | list[str] = (),
         conversation_id: str = "",
         owner_id: str = "local",
+        conversation_workspace_id: str = "",
         preferred_model: str = "",
         read_only: bool = False,
         max_iterations: int = 32,
@@ -83,6 +80,8 @@ class WorkSupervisor:
                 "max_iterations": self._bounded_iterations(max_iterations),
             },
         )
+        if conversation_workspace_id:
+            arguments["conversation_workspace_id"] = conversation_workspace_id
         if submission_key != "" or submission_actor != "":
             return self._start_submission(
                 harness,
@@ -150,10 +149,19 @@ class WorkSupervisor:
             previous = harness.checkpoints.load(checkpoint_id)
             if previous is not None:
                 run_id = previous.state.get("run_id")
-                expected = {"run_id": run_id, "input_sha256": binding}
+                original_binding = previous.state.get("input_sha256")
+                bindings = [binding]
+                if "conversation_workspace_id" in arguments:
+                    # Existing authenticated API submissions used the local
+                    # owner by default. Retain lookup of that original only.
+                    legacy = {**arguments, "owner_id": "local"}
+                    del legacy["conversation_workspace_id"]
+                    bindings.append(hashlib.sha256(canonical(legacy)).hexdigest())
+                expected = {"run_id": run_id, "input_sha256": original_binding}
                 if (
                     not isinstance(run_id, str)
                     or re.fullmatch(r"work_[0-9a-f]{32}", run_id) is None
+                    or original_binding not in bindings
                     or previous.task_id != run_id
                     or previous.state != expected
                     or previous.metadata != metadata
@@ -169,7 +177,7 @@ class WorkSupervisor:
                     self.root
                 ) or original.execution_options.get("original_submission") != {
                     "namespace_sha256": namespace,
-                    "input_sha256": binding,
+                    "input_sha256": original_binding,
                 }:
                     raise ValueError("original submission binding differs")
                 return original
@@ -250,9 +258,12 @@ class WorkSupervisor:
         return snapshot
 
     def attach(self, run_id: str) -> dict[str, object]:
-        """Return durable facts plus the current process-local worker status."""
+        """Return durable facts and whether a worker owns the original Run."""
         report = WorkHarness(self.root).inspect(run_id)
-        report["supervisor"] = self._worker_projection(run_id)
+        report["supervisor"] = {
+            **self._worker_projection(run_id),
+            "active": self.is_active(run_id),
+        }
         return report
 
     def detach(self, run_id: str) -> dict[str, object]:
@@ -291,7 +302,13 @@ class WorkSupervisor:
     def is_active(self, run_id: str) -> bool:
         with self._lock:
             future = self._futures.get(run_id)
-            return future is not None and not future.done()
+            if future is not None and not future.done():
+                return True
+        try:
+            with work_execution(self.root, run_id):
+                return False
+        except WorkAlreadyRunning:
+            return True
 
     def wait(self, run_id: str, timeout: float | None = None) -> WorkSnapshot:
         with self._lock:
@@ -314,9 +331,26 @@ class WorkSupervisor:
             current = self._futures.get(run_id)
             if current is not None and not current.done():
                 raise WorkAlreadyRunning(run_id)
-            future = self._executor.submit(
-                self._execute, run_id, recovering, authorization_context
-            )
+            ownership = work_execution(self.root, run_id)
+            ownership.__enter__()
+
+            def execute_owned() -> WorkSnapshot:
+                try:
+                    return self._execute(run_id, recovering, authorization_context)
+                finally:
+                    ownership.__exit__(None, None, None)
+
+            try:
+                future = self._executor.submit(execute_owned)
+            except BaseException:
+                ownership.__exit__(None, None, None)
+                raise
+
+            def release_cancelled(queued: Future[WorkSnapshot]) -> None:
+                if queued.cancelled():
+                    ownership.__exit__(None, None, None)
+
+            future.add_done_callback(release_cancelled)
             self._futures[run_id] = future
 
     def _execute(
@@ -335,14 +369,14 @@ class WorkSupervisor:
                 snapshot.execution_options.get("max_iterations", 32)
             )
             if recovering:
-                return harness.resume(
+                return harness._resume_owned(
                     run_id,
                     deliberator=components.deliberator,
                     tools=components.tools,
                     verifier=components.verifier,
                     max_iterations=maximum,
                 )
-            return harness.run(
+            return harness._run_owned(
                 run_id,
                 deliberator=components.deliberator,
                 tools=components.tools,

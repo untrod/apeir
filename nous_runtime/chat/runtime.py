@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+import hashlib
+import json
 import logging
+import re
+from uuid import uuid4
 from typing import Any
 
 from nous_runtime.chat.models import ChatIntent, ChatRequest, ChatResponse
@@ -10,6 +15,7 @@ from nous_runtime.chat.agent_tools import mutation_is_explicit
 from nous_runtime.chat.router import classify_chat
 from nous_runtime.conversation import (
     Citation,
+    Conversation,
     ConversationMessage,
     ConversationStore,
 )
@@ -18,6 +24,13 @@ from nous_runtime.runtime.orchestrator import RuntimeOrchestrator
 from nous_runtime.runtime.request import RuntimeRequest
 
 _log = logging.getLogger("nous.chat.runtime")
+_TURN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+
+
+def chat_turn_id(value: str) -> str:
+    if not isinstance(value, str) or not _TURN_ID.fullmatch(value):
+        raise ValueError("Invalid chat request ID.")
+    return value
 
 
 class ChatRuntime:
@@ -79,6 +92,7 @@ class ChatRuntime:
         if not request.text.strip():
             raise ValueError("chat text is required")
         conversation_id = request.conversation_id
+        conversation = None
         if conversation_id:
             conversation = self.conversations.get(
                 conversation_id,
@@ -110,38 +124,90 @@ class ChatRuntime:
                 "",
                 data={"memory_suggestion": suggestion},
             )
-        if not conversation_id:
-            conversation = self.conversations.create(
-                request.workspace_id,
-                request.owner_id,
-                title=request.text[:80],
+        base_request = RuntimeRequest(
+            request.text,
+            request_id=chat_turn_id(request.request_id)
+            if request.request_id
+            else uuid4().hex,
+            workspace_file_refs=request.workspace_file_refs,
+        )
+        if not request.workspace_id or not request.owner_id:
+            raise ValueError("Workspace and owner are required.")
+        if conversation is None:
+            conversation = Conversation(
+                request.workspace_id, request.owner_id, title=request.text[:80]
             )
-            conversation_id = conversation.conversation_id
-        if request.temporary_memory:
-            self.conversations.disable_conversation_memory(conversation_id)
+        conversation_id = conversation.conversation_id
         intent = classify_chat(request.text)
-        self.conversations.append(
+        digest = hashlib.sha256(
+            json.dumps(
+                {
+                    "text": request.text,
+                    "workspace": request.workspace_id,
+                    "owner": request.owner_id,
+                    "conversation_id": request.conversation_id,
+                    "attachments": request.attachment_ids,
+                    "model": request.model_id,
+                    "mode": request.agent_mode,
+                    "temporary_memory": request.temporary_memory,
+                    "references": [
+                        (ref.path, ref.sha256)
+                        for ref in base_request.workspace_file_refs
+                    ],
+                },
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode()
+        ).hexdigest()
+        pipeline = getattr(self.orchestrator, "pipeline", None)
+        original_run = pipeline.events.get_run if pipeline is not None else None
+        original = self.conversations.claim_chat_turn(
+            base_request.request_id,
+            digest,
+            conversation,
             ConversationMessage(
                 conversation_id,
                 "user",
                 request.text,
+                run_id=base_request.request_id,
                 attachment_ids=request.attachment_ids,
-            )
+            ),
+            intent.value,
+            temporary_memory=request.temporary_memory,
+            creating=not request.conversation_id,
+            original_run=original_run,
         )
+        if original is not None:
+            return ChatResponse(
+                original["conversation_id"],
+                ChatIntent(original["intent"]),
+                original["status"],
+                original["message"],
+                original.get("trace_id", ""),
+                original.get("task_promoted", False),
+                original.get("requires_trusted_approval", False),
+                data={**original.get("data", {}), "run_id": original["run_id"]},
+            )
         if intent == ChatIntent.APPROVAL_RESPONSE:
             message = (
                 "Approval responses require an authenticated approval control path."
             )
-            self.conversations.append(
+            self.conversations.complete_chat_turn(
+                base_request.request_id,
                 ConversationMessage(
                     conversation_id,
                     "assistant",
                     message,
+                    run_id=base_request.request_id,
                     metadata={
                         "intent": intent.value,
                         "requires_trusted_approval": True,
                     },
-                )
+                ),
+                {
+                    "status": "approval_control_required",
+                    "requires_trusted_approval": True,
+                },
             )
             return ChatResponse(
                 conversation_id,
@@ -149,6 +215,7 @@ class ChatRuntime:
                 "approval_control_required",
                 message,
                 requires_trusted_approval=True,
+                data={"run_id": base_request.request_id},
             )
         context = self.conversations.context_window(conversation_id)
         agent_mode = (
@@ -170,8 +237,8 @@ class ChatRuntime:
             intent,
             authorization_context or {},
         )
-        runtime_request = RuntimeRequest(
-            request.text,
+        runtime_request = replace(
+            base_request,
             # Conversation namespaces are not filesystem workspace selectors.
             # The trusted ChatRuntime/Orchestrator root owns execution scope.
             workspace="",
@@ -203,8 +270,6 @@ class ChatRuntime:
             authorization_context=dict(authorization_context or {}),
             authenticated_context=authenticated_context,
             governance_surface=governance_surface,
-            request_id=request.request_id,
-            workspace_file_refs=request.workspace_file_refs,
         )
         project_binding = None
         if promoted and self.project_execution is not None:
@@ -234,7 +299,7 @@ class ChatRuntime:
                 project_link = self.project_execution.finish(project_binding, response)
             except Exception as exc:
                 _log.warning("Could not persist project outcome: %s", exc)
-        message = response.message
+        message = response.message or "Runtime completed without a text response."
         model_identity: dict[str, str] = {}
         execution = response.result.get("execution") or {}
         model_result = execution.get("result") or {}
@@ -253,17 +318,24 @@ class ChatRuntime:
             for item in response.result.get("citations") or ()
             if item.get("source_id")
         )
-        self.conversations.append(
+        result_refs = {
+            key: value
+            for key in ("proposal_id", "approval_request_id")
+            if isinstance(value := response.result.get(key), str) and value
+        }
+        self.conversations.complete_chat_turn(
+            runtime_request.request_id,
             ConversationMessage(
                 conversation_id,
                 "assistant",
                 message,
                 event_id=response.trace_id,
-                run_id=str(response.result.get("run_id") or ""),
+                run_id=str(response.result.get("run_id") or runtime_request.request_id),
                 task_id=str(response.result.get("task_id") or ""),
                 citations=citations,
                 metadata={
                     **model_identity,
+                    **result_refs,
                     "intent": intent.value,
                     "trace_id": response.trace_id,
                     "runtime_status": response.status,
@@ -277,9 +349,18 @@ class ChatRuntime:
                         "",
                     ),
                 },
-            )
+            ),
+            {
+                "status": response.status,
+                "trace_id": response.trace_id,
+                "task_promoted": promoted,
+                "model_id": model_identity.get("model_id", ""),
+                "provider_id": model_identity.get("provider_id", ""),
+                "data": {**model_identity, "result": result_refs},
+            },
         )
         response_data = response.to_dict()
+        response_data["run_id"] = runtime_request.request_id
         response_data.update(model_identity)
         if project_link:
             response_data["project_execution"] = project_link

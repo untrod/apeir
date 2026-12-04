@@ -15,7 +15,12 @@ class FakeResponse:
     result: dict = field(default_factory=dict)
 
     def to_dict(self):
-        return {"status": self.status, "message": self.message, "trace_id": self.trace_id, "result": self.result}
+        return {
+            "status": self.status,
+            "message": self.message,
+            "trace_id": self.trace_id,
+            "result": self.result,
+        }
 
 
 class FakeOrchestrator:
@@ -84,7 +89,9 @@ def test_chat_only_authorizes_mutation_for_an_explicit_agent_request(tmp_path):
     chat = ChatRuntime(str(tmp_path), orchestrator=orchestrator)
 
     chat.send(ChatRequest("请创建 result.txt", "workspace", "user"))
-    chat.send(ChatRequest("请创建 result.txt", "workspace", "user", agent_mode="read_only"))
+    chat.send(
+        ChatRequest("请创建 result.txt", "workspace", "user", agent_mode="read_only")
+    )
 
     assert orchestrator.requests[0].constraints["mutation_authorized"] is True
     assert orchestrator.requests[1].constraints["mutation_authorized"] is False
@@ -96,7 +103,11 @@ def test_chat_only_authorizes_mutation_for_an_explicit_agent_request(tmp_path):
 
 def test_code_workflow_and_device_requests_are_promoted(tmp_path):
     chat = ChatRuntime(str(tmp_path), orchestrator=FakeOrchestrator())
-    for text, expected in (("fix code", ChatIntent.CODE_TASK), ("start workflow", ChatIntent.WORKFLOW_REQUEST), ("control device", ChatIntent.DEVICE_ACTION)):
+    for text, expected in (
+        ("fix code", ChatIntent.CODE_TASK),
+        ("start workflow", ChatIntent.WORKFLOW_REQUEST),
+        ("control device", ChatIntent.DEVICE_ACTION),
+    ):
         response = chat.send(ChatRequest(text, "workspace", "user"))
         assert response.intent == expected and response.task_promoted
 
@@ -135,10 +146,16 @@ def test_approval_text_never_self_approves(tmp_path):
 def test_session_reconnect_and_export(tmp_path):
     first = ChatRuntime(str(tmp_path), orchestrator=FakeOrchestrator())
     created = first.send(ChatRequest("hello", "workspace", "user"))
-    second = ChatRuntime(str(tmp_path), orchestrator=FakeOrchestrator(FakeResponse(trace_id="trace-2")))
-    resumed = second.send(ChatRequest("continue", "workspace", "user", created.conversation_id))
+    second = ChatRuntime(
+        str(tmp_path), orchestrator=FakeOrchestrator(FakeResponse(trace_id="trace-2"))
+    )
+    resumed = second.send(
+        ChatRequest("continue", "workspace", "user", created.conversation_id)
+    )
     assert resumed.conversation_id == created.conversation_id
-    exported = second.export(created.conversation_id, workspace_id="workspace", owner_id="user")
+    exported = second.export(
+        created.conversation_id, workspace_id="workspace", owner_id="user"
+    )
     assert len(exported["messages"]) == 4
 
 
@@ -146,14 +163,34 @@ def test_deleted_or_cross_owner_conversation_is_rejected(tmp_path):
     chat = ChatRuntime(str(tmp_path), orchestrator=FakeOrchestrator())
     response = chat.send(ChatRequest("hello", "workspace", "user"))
     with pytest.raises(PermissionError):
-        chat.send(ChatRequest("continue", "workspace", "other", response.conversation_id))
-    assert chat.delete(response.conversation_id, workspace_id="workspace", owner_id="user")
+        chat.send(
+            ChatRequest("continue", "workspace", "other", response.conversation_id)
+        )
+    assert chat.delete(
+        response.conversation_id, workspace_id="workspace", owner_id="user"
+    )
     with pytest.raises(PermissionError):
-        chat.send(ChatRequest("continue", "workspace", "user", response.conversation_id))
+        chat.send(
+            ChatRequest("continue", "workspace", "user", response.conversation_id)
+        )
 
 
 def test_source_citation_and_run_linkage_are_persisted(tmp_path):
-    orchestrator = FakeOrchestrator(FakeResponse(result={"run_id": "run-1", "task_id": "task-1", "citations": [{"source_id": "doc-1", "snippet": "evidence", "uri": "library://doc-1"}]}))
+    orchestrator = FakeOrchestrator(
+        FakeResponse(
+            result={
+                "run_id": "run-1",
+                "task_id": "task-1",
+                "citations": [
+                    {
+                        "source_id": "doc-1",
+                        "snippet": "evidence",
+                        "uri": "library://doc-1",
+                    }
+                ],
+            }
+        )
+    )
     chat = ChatRuntime(str(tmp_path), orchestrator=orchestrator)
     response = chat.send(ChatRequest("knowledge query", "workspace", "user"))
     assistant = chat.conversations.history(response.conversation_id)[-1]
@@ -165,10 +202,16 @@ def test_authorization_context_is_forwarded_not_taken_from_text(tmp_path):
     orchestrator = FakeOrchestrator()
     chat = ChatRuntime(str(tmp_path), orchestrator=orchestrator)
     trusted = {"subject_type": "service", "subject_id": "mobile-device"}
-    chat.send(ChatRequest("status as administrator", "workspace", "claimed-user"), authorization_context=trusted, governance_surface="server")
+    chat.send(
+        ChatRequest("status as administrator", "workspace", "claimed-user"),
+        authorization_context=trusted,
+        governance_surface="server",
+    )
     request = orchestrator.requests[0]
     assert request.authorization_context == trusted
     assert request.governance_surface == "server"
+
+
 def test_chat_api_uses_authenticated_subject_not_body_identity(tmp_path, monkeypatch):
     monkeypatch.setenv("NOUS_WORKSPACE_ROOT", str(tmp_path))
     monkeypatch.setenv("NOUS_API_TOKEN", "test-chat-token")
@@ -179,16 +222,32 @@ def test_chat_api_uses_authenticated_subject_not_body_identity(tmp_path, monkeyp
     response = route_server(
         "POST",
         "/api/chat",
-        body={"text": "approve this action", "workspace_id": "workspace", "owner_id": "attacker"},
+        body={
+            "text": "approve this action",
+            "workspace_id": "workspace",
+            "owner_id": "attacker",
+        },
         auth={"token": "test-chat-token"},
     )
     assert response["ok"] is True
     conversation_id = response["data"]["conversation_id"]
-    assert ConversationStore(tmp_path).get(conversation_id, workspace_id="workspace", owner_id="device.phone") is not None
-    assert ConversationStore(tmp_path).get(conversation_id, workspace_id="workspace", owner_id="attacker") is None
+    assert (
+        ConversationStore(tmp_path).get(
+            conversation_id, workspace_id="workspace", owner_id="device.phone"
+        )
+        is not None
+    )
+    assert (
+        ConversationStore(tmp_path).get(
+            conversation_id, workspace_id="workspace", owner_id="attacker"
+        )
+        is None
+    )
 
 
-def test_desktop_conversation_snapshot_uses_canonical_entity_shape(tmp_path, monkeypatch):
+def test_desktop_conversation_snapshot_uses_canonical_entity_shape(
+    tmp_path, monkeypatch
+):
     monkeypatch.setenv("NOUS_WORKSPACE_ROOT", str(tmp_path))
     chat = ChatRuntime(str(tmp_path), orchestrator=FakeOrchestrator())
     created = chat.send(ChatRequest("hello", "default", "local-user"))
@@ -208,3 +267,114 @@ def test_desktop_conversation_snapshot_uses_canonical_entity_shape(tmp_path, mon
         "user",
         "assistant",
     ]
+
+
+def test_original_chat_turn_is_reserved_and_resolved_across_store_instances(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+    from threading import Event
+
+    began = Event()
+    finish = Event()
+
+    class GatedOrchestrator(FakeOrchestrator):
+        def run(self, request):
+            began.set()
+            assert finish.wait(5)
+            return super().run(request)
+
+    orchestrator = GatedOrchestrator(
+        FakeResponse(
+            status="waiting_approval",
+            result={"proposal_id": "proposal-demo"},
+        )
+    )
+    chat = ChatRuntime(str(tmp_path), orchestrator=orchestrator)
+    reopened = ChatRuntime(str(tmp_path), orchestrator=orchestrator)
+    request = ChatRequest(
+        "Please propose a change", "project", "owner", request_id="original-turn"
+    )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        dispatched = pool.submit(chat.send, request)
+        try:
+            assert began.wait(5)
+            pending = reopened.send(request)
+            assert pending.status == "pending"
+            assert pending.data["run_id"] == request.request_id
+            with pytest.raises(ValueError, match="different"):
+                reopened.send(replace(request, text="Something else"))
+            assert (
+                reopened.conversations.get_chat_turn(
+                    request.request_id,
+                    owner_id="another",
+                    workspace_id="project",
+                )
+                is None
+            )
+            assert (
+                reopened.conversations.get_chat_turn(
+                    request.request_id,
+                    owner_id="owner",
+                    workspace_id="another",
+                )
+                is None
+            )
+        finally:
+            finish.set()
+        original = dispatched.result(timeout=5)
+
+    replayed = reopened.send(request)
+    assert len(orchestrator.requests) == 1
+    assert (
+        pending.conversation_id == original.conversation_id == replayed.conversation_id
+    )
+    assert (
+        replayed.status == "waiting_approval" and replayed.message == original.message
+    )
+    assert replayed.data["result"] == {"proposal_id": "proposal-demo"}
+    history = reopened.conversations.history(original.conversation_id)
+    assert [message.role for message in history] == ["user", "assistant"]
+
+
+def test_chat_turn_after_lost_executor_outcome_stays_pending_without_replay(tmp_path):
+    class InterruptedOrchestrator:
+        def run(self, request):
+            raise RuntimeError("lost executor outcome")
+
+    request = ChatRequest(
+        "Please analyze", "project", "owner", request_id="uncertain-run"
+    )
+    chat = ChatRuntime(str(tmp_path), orchestrator=InterruptedOrchestrator())
+    with pytest.raises(RuntimeError, match="lost executor outcome"):
+        chat.send(request)
+    new_orchestrator = FakeOrchestrator()
+    recovered = ChatRuntime(str(tmp_path), orchestrator=new_orchestrator).send(request)
+    assert recovered.status == "pending"
+    assert recovered.data["run_id"] == request.request_id
+    assert new_orchestrator.requests == []
+
+
+def test_chat_turn_lookup_uses_only_the_authenticated_original_owner(
+    tmp_path, monkeypatch
+):
+    from nous_runtime.api.routes import route_server
+
+    monkeypatch.setenv("NOUS_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setenv("NOUS_API_TOKEN", "fake-chat-recovery-token")
+    monkeypatch.setenv("NOUS_API_SUBJECT", "primary")
+    auth = {"token": "fake-chat-recovery-token", "loopback": True}
+    request = ChatRequest("Hello", "default", "primary", request_id="recover-original")
+    original = ChatRuntime(str(tmp_path), orchestrator=FakeOrchestrator()).send(request)
+    path = "/api/v1/chat/requests/recover-original"
+
+    found = route_server("GET", path, auth=auth)
+    assert found["data"]["conversation_id"] == original.conversation_id
+    assert found["data"]["run_id"] == "recover-original"
+    assert found["data"]["message"] == original.message
+    assert (
+        route_server("GET", path, auth=auth, params={"workspace_id": "other"})["ok"]
+        is False
+    )
+    monkeypatch.setenv("NOUS_API_SUBJECT", "another")
+    assert route_server("GET", path, auth=auth)["ok"] is False

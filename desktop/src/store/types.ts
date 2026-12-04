@@ -58,6 +58,7 @@ export interface Message extends EntityBase {
   model_id?: string;
   provider_id?: string;
   runtime_status?: string;
+  proposal_id?: string;
   trace_id?: string;
   tokens_used?: number;
   run_id?: EntityId;

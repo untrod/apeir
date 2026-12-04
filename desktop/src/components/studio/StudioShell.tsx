@@ -303,7 +303,7 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
     }
     const target = reveal(type);
     if (!target || !request) return;
-    if (dirty.current.has(target.getId()) && !(type === "workflow" && request.workflowRunId)) {
+    if (dirty.current.has(target.getId()) && !(type === "workflow" && request.workflowRunId) && !(type === "editor" && request.proposalId)) {
       setMessage(t("Send or clear the current draft before changing its context.", "请先发送或清空当前草稿，再更换上下文。")); return;
     }
     setNavigation(previous => ({ ...previous, [target.getId()]: request }));

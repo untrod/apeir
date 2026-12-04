@@ -230,6 +230,23 @@ the saved file path and available line range. **Inspect model input** shows what
 was prepared for a model call. APEIR reads Run events every 500 ms plus request
 latency. Incremental answer text is unavailable on the current Kernel path.
 
+Use **Run as Work** in Chat when a task needs the Work tool catalog and
+durable recovery. Select the model and mode, then review the original approval
+if Runtime asks for it. Continue from the same action or open **Original Work**
+to inspect its record. The editable draft stays in place until Work admission
+succeeds. Tool installation alone does not grant a Work permission.
+
+**Stop waiting** closes the browser request. To check what actually happened,
+use **Check original response**. Studio can reconnect to that request after a
+reload in the same tab. When Runtime has no confirmed result, Studio keeps the
+original ID and shows that the result is pending. Model-authored changes open
+their original review through **Review changes**. Approval remains a human
+action on the displayed change.
+
+对话中的 **作为任务执行** 使用现有任务和工具权限。遇到断线时，可从
+**查询原始回复** 查看同一条记录。**停止等待** 只结束本次前端等待。
+模型提交文件修改后，可从 **审查修改** 打开原提案。
+
 Project browsing and search skip Runtime-owned state under `.apeir`, `.nous`
 and the legacy root-level evaluation and experience databases. Their supported
 views are Usage, Tasks and Evidence.

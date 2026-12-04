@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from functools import partial
 from collections.abc import Mapping
 from dataclasses import asdict, is_dataclass
 from typing import Any
@@ -387,12 +388,18 @@ class GatewayChatHandler:
             )
             invocation_messages = list(messages)
             invocation_provenance = dict(input_provenance)
+            memory_check = None
             if memory is not None:
                 recalled = memory.recall(
                     str(getattr(runtime_request, "user_input", "")),
                     str(getattr(runtime_request, "session", "")),
                 )
                 if recalled:
+                    memory_check = partial(
+                        memory.revisions_are_current,
+                        str(getattr(runtime_request, "session", "")),
+                        tuple((item["id"], item["revision"]) for item in recalled),
+                    )
                     memory_message = {
                         "role": "user",
                         "content": (
@@ -433,6 +440,7 @@ class GatewayChatHandler:
                 )
             gateway_request = GatewayRequest(
                 operation=GatewayOperation.CHAT,
+                _saved_memory_check=memory_check,
                 _on_dispatch=lambda model_id, provider_id, attempt: emit(
                     "model.invocation.dispatched",
                     {

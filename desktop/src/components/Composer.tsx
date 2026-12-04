@@ -13,6 +13,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { colors, typo, radius, shadow, space } from "../design";
 import type { Model, Node } from "../store";
+import { draftFingerprint } from "../lib/chatContinuity";
 
 
 // Types
@@ -36,7 +37,9 @@ export interface ComposerConstraints {
 
 export interface ComposerProps {
   locale?: "en" | "zh";
-  onSend: (text: string, attachments: ComposerAttachment[], constraints: ComposerConstraints) => void;
+  onSend: (text: string, attachments: ComposerAttachment[], constraints: ComposerConstraints) => boolean | void | Promise<boolean | void>;
+  onRunWork?: (text: string, constraints: ComposerConstraints) => Promise<boolean>;
+  confirmedDraft?: { fingerprint?: string };
   onStop: () => void;
   disabled: boolean;
   streaming: boolean;
@@ -85,7 +88,7 @@ export function Composer({
   onSend, onStop, disabled, streaming,
   models, nodes, conversationId, readOnly = false, modelCatalogStatus = "ready",
   attachmentsSupported = true, extendedConstraintsSupported = true,
-  stopLabel = "Stop waiting", onDraftChange,
+  stopLabel = "Stop waiting", onDraftChange, onRunWork, confirmedDraft,
 }: ComposerProps) {
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
   const [text, setText] = useState(() => loadDraft(conversationId));
@@ -96,21 +99,24 @@ export function Composer({
   const [admissionError, setAdmissionError] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const submitting = useRef(false);
+  const handledConfirmation = useRef<typeof confirmedDraft>();
 
   useEffect(() => { onDraftChange?.(!!text || attachments.length > 0); }, [text, attachments.length, onDraftChange]);
   useEffect(() => () => onDraftChange?.(false), [onDraftChange]);
 
-  // Persist draft
   useEffect(() => {
-    const flush = () => saveDraft(conversationId, text);
-    const timer = setInterval(flush, 2000);
-    window.addEventListener("pagehide", flush);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("pagehide", flush);
-      flush();
-    };
-  }, [conversationId, text]);
+    if (!confirmedDraft || handledConfirmation.current === confirmedDraft) return;
+    handledConfirmation.current = confirmedDraft;
+    if (!confirmedDraft.fingerprint || !text.trim()) return;
+    let current = true;
+    void draftFingerprint(text.trim()).then(fingerprint => {
+      if (current && fingerprint === confirmedDraft.fingerprint) setText(value => value === text ? "" : value);
+    });
+    return () => { current = false; };
+  }, [confirmedDraft, text]);
+
+  useEffect(() => { saveDraft(conversationId, text); }, [conversationId, text]);
 
   // Auto-resize
   useEffect(() => {
@@ -118,9 +124,9 @@ export function Composer({
     if (el) { el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 200) + "px"; }
   }, [text]);
 
-  const handleSend = useCallback(() => {
+  const submit = useCallback(async (asWork: boolean) => {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0) || disabled || streaming) return;
+    if ((!trimmed && attachments.length === 0) || disabled || streaming || submitting.current) return;
     if (attachments.length > 0 && !attachmentsSupported) {
       setAdmissionError(CHAT_ATTACHMENTS_UNAVAILABLE);
       return;
@@ -133,21 +139,30 @@ export function Composer({
       setAdmissionError(locale === "zh" ? "所选模型已不可用。请选择其他模型或切换到自动选择。" : "The selected model is unavailable. Choose another model or Auto.");
       return;
     }
-    onSend(trimmed, attachments, constraints);
     setAdmissionError("");
-    setText("");
-    setAttachments([]);
-    saveDraft(conversationId, "");
-  }, [text, attachments, constraints, disabled, streaming, conversationId, onSend, attachmentsSupported, extendedConstraintsSupported, modelCatalogStatus, models, locale]);
+    submitting.current = true;
+    try {
+      const admission = asWork ? onRunWork?.(trimmed, constraints) : onSend(trimmed, attachments, constraints);
+      const confirmed = admission instanceof Promise ? await admission : admission;
+      if (confirmed === false) return;
+      // Typing a follow-up during the admitted request must keep that draft.
+      setText(current => current === text ? "" : current);
+      setAttachments(current => current === attachments ? [] : current);
+    } catch (error) {
+      setAdmissionError(error instanceof Error ? error.message : (locale === "zh" ? "请求未确认，已保留草稿。" : "Request unconfirmed. Your draft was kept."));
+    } finally {
+      submitting.current = false;
+    }
+  }, [text, attachments, constraints, disabled, streaming, onSend, onRunWork, attachmentsSupported, extendedConstraintsSupported, modelCatalogStatus, models, locale]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
-      handleSend();
+      void submit(false);
     } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      handleSend();
+      void submit(false);
     }
   };
 
@@ -406,7 +421,7 @@ export function Composer({
             >■</button>
           ) : (
             <button
-              onClick={handleSend}
+              onClick={() => void submit(false)}
               disabled={disabled || (!text.trim() && attachments.length === 0)}
               title={t("Send (Enter)", "发送（Enter）")}
               style={{
@@ -422,6 +437,9 @@ export function Composer({
         </div>
       </div>
 
+      {onRunWork && <button style={{ ...iconBtnStyle, width: "auto", paddingInline: space.sm }} onClick={() => void submit(true)} disabled={disabled || streaming || !text.trim() || constraints.agent_mode === "chat"}>
+        {t("Run as Work", "作为任务执行")}
+      </button>}
       {!attachmentsSupported && !admissionError && <details style={{ marginTop: space.sm, fontSize: typo.xs, color: colors.textSecondary }}><summary style={{ cursor: "pointer" }}>{t("File context", "文件上下文")}</summary><p>{t(CHAT_ATTACHMENTS_UNAVAILABLE, "请从项目中选择已保存的文件。发送前仍会检查读取与传输权限，不能直接上传附件。")}</p></details>}
       {admissionError && <div role="alert" style={{ marginTop: space.sm, fontSize: typo.xs, color: colors.danger }}>{admissionError}</div>}
 

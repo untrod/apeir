@@ -77,7 +77,7 @@ runtime_locks = DomainLockManager()
 
 
 @contextmanager
-def file_lock(path: str | Path) -> Iterator[None]:
+def file_lock(path: str | Path, *, blocking: bool = True) -> Iterator[None]:
     lock_path = Path(path)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+b") as handle:
@@ -96,6 +96,10 @@ def file_lock(path: str | Path) -> Iterator[None]:
                 except OSError as exc:
                     if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
                         raise
+                    if not blocking:
+                        raise LockTimeoutError(
+                            f"Lock is held: {lock_path.name}"
+                        ) from exc
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise
@@ -108,7 +112,11 @@ def file_lock(path: str | Path) -> Iterator[None]:
         else:
             import fcntl
 
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            mode = fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)
+            try:
+                fcntl.flock(handle.fileno(), mode)
+            except BlockingIOError as exc:
+                raise LockTimeoutError(f"Lock is held: {lock_path.name}") from exc
             try:
                 yield
             finally:

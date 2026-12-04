@@ -783,3 +783,67 @@ def test_embedding_uses_gateway_and_validates_dimension() -> None:
     adapter.content = [[0.1]]
     with pytest.raises(Exception, match="dimension mismatch"):
         provider.embed(["one"])
+
+
+@pytest.mark.parametrize("change", ["pause", "delete", "edit"])
+def test_chat_saved_memory_rechecked_immediately_before_adapter_dispatch(
+    tmp_path, monkeypatch, change
+):
+    from nous_runtime.conversation.personal_memory import PersonalMemory
+    from nous_runtime.conversation.store import ConversationStore
+    from nous_runtime.governance.contracts import AuthorizationContext
+
+    store = ConversationStore(tmp_path)
+    conversation = store.create("default", "owner")
+    memory = PersonalMemory(store, "owner")
+    memory.set_enabled(True)
+    entry = dict(
+        scope="project", title="Fixture", content="Prefer quartz.", pinned=True
+    )
+    memory.save(entry)
+    original = memory.snapshot()["items"][0]
+    facade, adapter = build_facade("Fixture answer")
+    acquire = facade.gateway.scheduler.acquire
+    dispatches = []
+
+    async def acquire_then_change(*args, **kwargs):
+        lease = await acquire(*args, **kwargs)
+        if change == "pause":
+            memory.set_enabled(False)
+        elif change == "delete":
+            memory.delete(original["id"], original["revision"])
+        else:
+            memory.save(
+                {
+                    **entry,
+                    "id": original["id"],
+                    "revision": original["revision"],
+                    "content": "Prefer mica.",
+                }
+            )
+        return lease
+
+    async def observe_dispatch(*args, **kwargs):
+        dispatches.append(True)
+        raise AssertionError("A revoked memory reached the test model")
+
+    monkeypatch.setattr(facade.gateway.scheduler, "acquire", acquire_then_change)
+    monkeypatch.setattr(adapter, "invoke", observe_dispatch)
+    result = GatewayChatHandler(facade, memory_store=store)(
+        SimpleNamespace(
+            request_id="memory-revocation",
+            user_input="Review the example",
+            session=conversation.conversation_id,
+            authenticated_context=AuthorizationContext(
+                subject_id="owner",
+                subject_type="service",
+                authn_method="api_bearer_token",
+                authn_confidence=0.9,
+                session_locality="local",
+            ),
+            constraints={"model_id": "local/unified", "agent_mode": "chat"},
+        ),
+        {},
+    )
+    assert not result["ok"]
+    assert not dispatches

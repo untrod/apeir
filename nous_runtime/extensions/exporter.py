@@ -9,7 +9,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from nous_runtime.extensions.models import CapabilityRequest, ExtensionManifest, SkillSpec
+from nous_runtime.extensions.models import (
+    CapabilityRequest,
+    ExtensionManifest,
+    SkillSpec,
+)
 from nous_runtime.extensions.adapters import ExtensionInspector
 from nous_runtime.extensions.registry import ExtensionRegistry
 from nous_runtime.yaml_compat import yaml
@@ -73,7 +77,9 @@ class ExtensionExporter:
     def __init__(self, registry: ExtensionRegistry):
         self.registry = registry
 
-    def compatibility(self, extension_id: str, target_format: str) -> ExportCompatibility:
+    def compatibility(
+        self, extension_id: str, target_format: str
+    ) -> ExportCompatibility:
         manifest = self.registry.verify(extension_id)
         record = self.registry.get_record(extension_id) or {}
         return assess_export_compatibility(manifest, target_format, record=record)
@@ -115,11 +121,15 @@ class ExtensionExporter:
             raise ExtensionExportError(f"unsupported export format: {target_format}")
         destination = Path(output_root).expanduser().resolve() / skill.name
         if destination.exists():
-            raise ExtensionExportError(f"export destination already exists: {destination}")
+            raise ExtensionExportError(
+                f"export destination already exists: {destination}"
+            )
         destination.parent.mkdir(parents=True, exist_ok=True)
 
         authority = str(record.get("authority") or "none")
-        grants = tuple(sorted(str(value) for value in record.get("granted_capabilities") or ()))
+        grants = tuple(
+            sorted(str(value) for value in record.get("granted_capabilities") or ())
+        )
         report = ExportLossReport(
             extension_id=manifest.extension_id,
             target_format="agent-skill",
@@ -131,7 +141,9 @@ class ExtensionExporter:
         )
 
         temporary = Path(
-            tempfile.mkdtemp(prefix=f".{skill.name}.export-", dir=str(destination.parent))
+            tempfile.mkdtemp(
+                prefix=f".{skill.name}.export-", dir=str(destination.parent)
+            )
         )
         try:
             self._write_skill(temporary, skill)
@@ -155,20 +167,26 @@ class ExtensionExporter:
         output_root: str | Path,
     ) -> ExtensionExportResult:
         entry = manifest.entry_points[0]
-        source = _safe_package_file(self.registry.package_path(extension_id), entry.target)
+        source = _safe_package_file(
+            self.registry.package_path(extension_id), entry.target
+        )
         root = Path(output_root).expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
         destination = root / source.name
         report_path = root / f"{source.name}.nous-export-report.json"
         if destination.exists() or report_path.exists():
-            raise ExtensionExportError(f"export destination already exists: {destination}")
+            raise ExtensionExportError(
+                f"export destination already exists: {destination}"
+            )
         report = _loss_report(manifest, record, compatibility, "openapi-3")
         temporary = destination.with_name(f".{destination.name}.exporting")
         try:
             shutil.copy2(source, temporary)
             round_trip = _inspect_for_round_trip(temporary, destination.name)
             if canonical_semantics(round_trip) != canonical_semantics(manifest):
-                raise ExtensionExportError("OpenAPI semantic round-trip verification failed")
+                raise ExtensionExportError(
+                    "OpenAPI semantic round-trip verification failed"
+                )
             temporary.replace(destination)
             _write_json(report_path, report.to_dict())
         except Exception:
@@ -203,13 +221,17 @@ class ExtensionExporter:
         destination = root / f"{bundle}.mcp.json"
         report_path = root / f"{bundle}.mcp.nous-export-report.json"
         if destination.exists() or report_path.exists():
-            raise ExtensionExportError(f"export destination already exists: {destination}")
+            raise ExtensionExportError(
+                f"export destination already exists: {destination}"
+            )
         report = _loss_report(manifest, record, compatibility, "mcp-config")
         _write_json(destination, {"mcpServers": servers})
         try:
             round_trip = ExtensionInspector().inspect(destination)
             if canonical_semantics(round_trip) != canonical_semantics(manifest):
-                raise ExtensionExportError("MCP semantic round-trip verification failed")
+                raise ExtensionExportError(
+                    "MCP semantic round-trip verification failed"
+                )
             _write_json(report_path, report.to_dict())
         except Exception:
             destination.unlink(missing_ok=True)
@@ -283,7 +305,9 @@ class ExtensionExporter:
             if values:
                 payload[key] = list(values)
         if manifest.capabilities:
-            payload["capabilities"] = [item.capability for item in manifest.capabilities]
+            payload["capabilities"] = [
+                item.capability for item in manifest.capabilities
+            ]
         if manifest.dependencies:
             payload["dependencies"] = manifest.dependencies
         if manifest.metadata.get("legacy_config"):
@@ -313,9 +337,13 @@ class ExtensionExporter:
         destination = root / f"{skill.name}.skill.json"
         report_path = root / f"{skill.name}.skill.nous-export-report.json"
         if destination.exists() or report_path.exists():
-            raise ExtensionExportError(f"export destination already exists: {destination}")
+            raise ExtensionExportError(
+                f"export destination already exists: {destination}"
+            )
         authority = str(record.get("authority") or "none")
-        grants = tuple(sorted(str(value) for value in record.get("granted_capabilities") or ()))
+        grants = tuple(
+            sorted(str(value) for value in record.get("granted_capabilities") or ())
+        )
         report = ExportLossReport(
             extension_id=manifest.extension_id,
             target_format="nous-json-skill",
@@ -376,16 +404,22 @@ class ExtensionExporter:
         )
 
     @staticmethod
-    def _copy_resources(source: Path, destination: Path, resources: tuple[str, ...]) -> None:
+    def _copy_resources(
+        source: Path, destination: Path, resources: tuple[str, ...]
+    ) -> None:
         source = source.resolve()
         for relative in resources:
             candidate = (source / relative).resolve()
             try:
                 candidate.relative_to(source)
             except ValueError as exc:
-                raise ExtensionExportError(f"resource escapes package: {relative}") from exc
+                raise ExtensionExportError(
+                    f"resource escapes package: {relative}"
+                ) from exc
             if candidate.is_symlink() or not candidate.is_file():
-                raise ExtensionExportError(f"resource is not a regular package file: {relative}")
+                raise ExtensionExportError(
+                    f"resource is not a regular package file: {relative}"
+                )
             target = destination / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(candidate, target)
@@ -461,7 +495,9 @@ def _assess_legacy_skill(
         return ExportCompatibility(
             "nous-json-skill",
             "unsupported",
-            unsupported_reasons=("legacy JSON Skill export requires exactly one skill",),
+            unsupported_reasons=(
+                "legacy JSON Skill export requires exactly one skill",
+            ),
         )
     skill = manifest.skills[0]
     lossy: set[str] = set()
@@ -535,7 +571,9 @@ def _legacy_capability(permission: str) -> CapabilityRequest:
             else "use",
         ),
     )
-    return CapabilityRequest(capability, access, (), f"Imported permission: {permission}")
+    return CapabilityRequest(
+        capability, access, (), f"Imported permission: {permission}"
+    )
 
 
 def _assess_openapi(
@@ -546,7 +584,9 @@ def _assess_openapi(
         and len(manifest.entry_points) == 1
         and manifest.entry_points[0].kind == "openapi"
         and manifest.entry_points[0].protocol == "openapi-3"
-        and all(tool.protocol == "openapi" and tool.operation for tool in manifest.tools)
+        and all(
+            tool.protocol == "openapi" and tool.operation for tool in manifest.tools
+        )
         and len(manifest.capabilities) == 1
         and manifest.capabilities[0].capability == "network.connect"
     )
@@ -572,7 +612,8 @@ def _assess_mcp(
         and len(names) == len(manifest.entry_points)
         and bool(names)
         and all(
-            (entry.kind, entry.protocol) in {
+            (entry.kind, entry.protocol)
+            in {
                 ("process", "mcp-stdio"),
                 ("remote", "mcp-http"),
             }
@@ -588,7 +629,10 @@ def _assess_mcp(
             ),
         )
     lossy = set(_authority_losses(record))
-    if any(entry.configuration.get("credential_env_refs") for entry in manifest.entry_points):
+    if any(
+        entry.configuration.get("credential_env_refs")
+        for entry in manifest.entry_points
+    ):
         lossy.add("credential_values")
     return ExportCompatibility(
         "mcp-config", "lossy" if lossy else "lossless", tuple(sorted(lossy))
@@ -619,8 +663,9 @@ def _assess_plugin(
             if auto_process:
                 continue
             permission = _legacy_permission(capability)
-            if permission not in allowed_permissions or capability != _legacy_capability(
-                permission
+            if (
+                permission not in allowed_permissions
+                or capability != _legacy_capability(permission)
             ):
                 capabilities_fit = False
     compatible = (
@@ -757,7 +802,9 @@ def _export_directory_manifest(
         raise ExtensionExportError(f"export destination already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(
-        tempfile.mkdtemp(prefix=f".{directory_name}.export-", dir=str(destination.parent))
+        tempfile.mkdtemp(
+            prefix=f".{directory_name}.export-", dir=str(destination.parent)
+        )
     )
     report = _loss_report(manifest, record, compatibility, target_format)
     try:
@@ -792,7 +839,11 @@ def canonical_semantics(manifest: ExtensionManifest) -> dict[str, Any]:
 
     value = {
         "extension_id": manifest.extension_id,
-        "version": manifest.version,
+        # An MCP source declares no version. Its import revision hashes the
+        # acquired bytes and is intentionally fresh after a redacted export.
+        "version": "0.0.0+imported"
+        if manifest.source_format == "mcp-config"
+        else manifest.version,
         "description": manifest.description,
         "kinds": list(manifest.kinds),
         "skills": [asdict(skill) for skill in manifest.skills],

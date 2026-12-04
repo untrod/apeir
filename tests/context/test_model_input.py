@@ -142,7 +142,7 @@ def test_conversation_api_preserves_canonical_run_binding_after_restart(
     monkeypatch.setenv("NOUS_RUNTIME_MODE", "production")
     monkeypatch.setenv("NOUS_API_TOKEN", "fake.context")
     store = ConversationStore(str(tmp_path))
-    conversation = store.create("default", "local", title="Input evidence")
+    conversation = store.create("default", "api-service", title="Input evidence")
     store.append(
         ConversationMessage(
             conversation.conversation_id,

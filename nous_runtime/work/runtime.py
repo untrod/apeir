@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import hashlib
 import re
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -25,7 +26,7 @@ from nous_runtime.events import EventStream, RunEvent, RunState
 from nous_runtime.execution import ExecutionContext
 from nous_runtime.intelligence.planning import TaskPlanner
 from nous_runtime.intelligence.task import TaskAnalysis, TaskAnalyzer
-from nous_runtime.locking import file_lock
+from nous_runtime.locking import LockTimeoutError, file_lock
 from nous_runtime.planner import Goal, Plan
 from nous_runtime.planner.plan import PlanStatus, Task
 from nous_runtime.task import Task as RuntimeTask
@@ -51,6 +52,29 @@ _RECOVERABLE_RUNTIME_FAILURE_MARKERS = (
     "invocation timed out",
     "overall request timed out",
 )
+
+
+class WorkAlreadyRunning(RuntimeError):
+    """Another worker owns the original Run."""
+
+
+class WorkChanged(RuntimeError):
+    """A newer checkpoint superseded an unadmitted action."""
+
+
+@contextmanager
+def work_execution(root: Path, run_id: str):
+    """Keep execution ownership separate from short checkpoint/control writes."""
+    key = hashlib.sha256(str(run_id).encode()).hexdigest()
+    lock = file_lock(root / ".nous" / f"work-execution-{key}.lock", blocking=False)
+    try:
+        lock.__enter__()
+    except LockTimeoutError as exc:
+        raise WorkAlreadyRunning(run_id) from exc
+    try:
+        yield
+    finally:
+        lock.__exit__(None, None, None)
 
 
 class WorkHarness:
@@ -86,6 +110,7 @@ class WorkHarness:
         completion_criteria: tuple[str, ...] | list[str] = (),
         conversation_id: str = "",
         owner_id: str = "local",
+        conversation_workspace_id: str = "",
         execution_options: Mapping[str, Any] | None = None,
         _submission_run_id: str = "",
     ) -> WorkSnapshot:
@@ -104,14 +129,20 @@ class WorkHarness:
 
         workspace = snapshot_workspace(str(self.root), root=str(self.root))
         if conversation_id:
-            if self.conversations.get(conversation_id) is None:
-                raise KeyError(f"conversation not found: {conversation_id}")
+            conversation = self.conversations.get(
+                conversation_id,
+                owner_id=owner_id,
+                workspace_id=conversation_workspace_id,
+            )
+            if conversation is None:
+                raise KeyError("Conversation is unavailable")
         else:
-            conversation_id = self.conversations.create(
-                workspace.workspace_id or str(self.root),
+            conversation = self.conversations.create(
+                conversation_workspace_id or workspace.workspace_id or str(self.root),
                 owner_id,
                 title=objective[:120],
-            ).conversation_id
+            )
+        conversation_id = conversation.conversation_id
 
         goal = Goal(
             objective=objective,
@@ -138,7 +169,13 @@ class WorkHarness:
             workspace_root=str(self.root),
             conversation_id=conversation_id,
             plan=plan,
-            execution_options=execution_options,
+            execution_options={
+                **dict(execution_options or {}),
+                "conversation_binding": {
+                    "owner_id": conversation.owner_id,
+                    "workspace_id": conversation.workspace_id,
+                },
+            },
         )
         # Only the trusted supervisor supplies this ID, under its original
         # submission lock. It is correlation, never execution authority.
@@ -148,6 +185,7 @@ class WorkHarness:
             snapshot.run_id,
             task_id=goal.goal_id,
             workspace_id=workspace.workspace_id,
+            metadata={"conversation_id": conversation_id},
         )
         self.conversations.append(
             ConversationMessage(
@@ -200,18 +238,59 @@ class WorkHarness:
         verifier: Verifier | None = None,
         max_iterations: int = 32,
     ) -> WorkSnapshot:
+        with work_execution(self.root, run_id):
+            return self._run_owned(
+                run_id,
+                deliberator=deliberator,
+                tools=tools,
+                verifier=verifier,
+                max_iterations=max_iterations,
+            )
+
+    def _run_owned(
+        self,
+        run_id: str,
+        *,
+        deliberator: Deliberator,
+        tools: Any = None,
+        verifier: Verifier | None = None,
+        max_iterations: int = 32,
+    ) -> WorkSnapshot:
         from nous_runtime.work.loop import AgentLoop
 
         snapshot = self.require(run_id)
-        return AgentLoop(self).run(
-            snapshot,
-            deliberator=deliberator,
-            tools=tools,
-            verifier=verifier,
-            max_iterations=max_iterations,
-        )
+        if snapshot.terminal or snapshot.state is RunState.PAUSED:
+            return snapshot
+        try:
+            return AgentLoop(self).run(
+                snapshot,
+                deliberator=deliberator,
+                tools=tools,
+                verifier=verifier,
+                max_iterations=max_iterations,
+            )
+        except WorkChanged:
+            return self.require(run_id)
 
     def resume(
+        self,
+        run_id: str,
+        *,
+        deliberator: Deliberator,
+        tools: Any = None,
+        verifier: Verifier | None = None,
+        max_iterations: int = 32,
+    ) -> WorkSnapshot:
+        with work_execution(self.root, run_id):
+            return self._resume_owned(
+                run_id,
+                deliberator=deliberator,
+                tools=tools,
+                verifier=verifier,
+                max_iterations=max_iterations,
+            )
+
+    def _resume_owned(
         self,
         run_id: str,
         *,
@@ -292,7 +371,7 @@ class WorkHarness:
                     "approved_exact_retry": True,
                 },
             )
-            return self.run(
+            return self._run_owned(
                 run_id,
                 deliberator=deliberator,
                 tools=tools,
@@ -412,7 +491,7 @@ class WorkHarness:
                         "process_session": dict(recovered),
                     },
                 )
-                return self.run(
+                return self._run_owned(
                     run_id,
                     deliberator=deliberator,
                     tools=tools,
@@ -451,7 +530,7 @@ class WorkHarness:
                         "automatic_replay": False,
                     },
                 )
-                return self.run(
+                return self._run_owned(
                     run_id,
                     deliberator=deliberator,
                     tools=tools,
@@ -501,7 +580,7 @@ class WorkHarness:
                 "interrupted_action": pending,
             },
         )
-        return self.run(
+        return self._run_owned(
             run_id,
             deliberator=deliberator,
             tools=tools,
@@ -595,27 +674,34 @@ class WorkHarness:
         *,
         constraints: Mapping[str, Any] | None = None,
     ) -> WorkSnapshot:
-        snapshot = self.require(run_id)
-        if snapshot.terminal:
-            raise ValueError("terminal work cannot be steered")
         instruction = str(instruction or "").strip()
         if not instruction and not constraints:
             raise ValueError("steering instruction or constraints are required")
-        snapshot.goal.steer(instruction, constraints=dict(constraints or {}))
-        if snapshot.plan is not None:
-            snapshot.plan.note_revision(reason=instruction or "constraints updated")
-            snapshot.plan.metadata.setdefault("steering", []).append(
-                {
-                    "revision": snapshot.plan.revision,
-                    "instruction": instruction,
-                    "constraints": dict(constraints or {}),
-                    "at": work_timestamp(),
-                }
-            )
-            snapshot.goal.bind_plan_revision(snapshot.plan.revision)
-        snapshot.state = RunState.REPLANNING
-        snapshot.reanalysis_reason = instruction or "work constraints changed"
-        return self._persist(
+        with self._checkpoint_lock(run_id):
+            snapshot = self.require(run_id)
+            if snapshot.terminal:
+                raise ValueError("terminal work cannot be steered")
+            snapshot.goal.steer(instruction, constraints=dict(constraints or {}))
+            if snapshot.plan is not None:
+                snapshot.plan.note_revision(reason=instruction or "constraints updated")
+                snapshot.plan.metadata.setdefault("steering", []).append(
+                    {
+                        "revision": snapshot.plan.revision,
+                        "instruction": instruction,
+                        "constraints": dict(constraints or {}),
+                        "at": work_timestamp(),
+                    }
+                )
+                snapshot.goal.bind_plan_revision(snapshot.plan.revision)
+            if snapshot.state not in {
+                RunState.PAUSED,
+                RunState.RECOVERY_REQUIRED,
+                RunState.WAITING_FOR_APPROVAL,
+            }:
+                snapshot.state = RunState.REPLANNING
+            snapshot.reanalysis_reason = instruction or "work constraints changed"
+            self._save_snapshot_locked(snapshot)
+        return self._emit_progress(
             snapshot,
             "work.plan.updated",
             {
@@ -661,12 +747,16 @@ class WorkHarness:
                 )
             # This consults the original Workflow, approval and effect journal.
             # It never calls the model tool again to prepare a replacement.
-            if snapshot.state is RunState.PAUSED:
-                snapshot.state = RunState.WAITING_FOR_APPROVAL
-                self._persist(
-                    snapshot, "work.resumed", {"proposal_id": original["proposal_id"]}
-                )
+            snapshot.state = RunState.WAITING_FOR_APPROVAL
+            self._persist(
+                snapshot,
+                "work.resumed",
+                {"proposal_id": original["proposal_id"]},
+                require_current=True,
+            )
             result = service.apply(original["proposal_id"])
+        except WorkChanged:
+            return self.require(snapshot.run_id)
         except Exception:
             snapshot.state = RunState.RECOVERY_REQUIRED
             snapshot.error = (
@@ -766,7 +856,7 @@ class WorkHarness:
                 "automatic_replay": False,
             },
         )
-        return self.run(
+        return self._run_owned(
             snapshot.run_id,
             deliberator=deliberator,
             tools=tools,
@@ -775,26 +865,30 @@ class WorkHarness:
         )
 
     def pause(self, run_id: str, *, reason: str = "") -> WorkSnapshot:
-        snapshot = self.require(run_id)
-        if snapshot.terminal:
-            return snapshot
-        snapshot.goal.pause(reason)
-        snapshot.state = RunState.PAUSED
-        snapshot.reanalysis_reason = str(reason or "paused by user")
-        return self._persist(
+        with self._checkpoint_lock(run_id):
+            snapshot = self.require(run_id)
+            if snapshot.terminal:
+                return snapshot
+            snapshot.goal.pause(reason)
+            snapshot.state = RunState.PAUSED
+            snapshot.reanalysis_reason = str(reason or "paused by user")
+            self._save_snapshot_locked(snapshot)
+        return self._emit_progress(
             snapshot,
             "run.paused",
             {"reason": snapshot.reanalysis_reason},
         )
 
     def cancel(self, run_id: str, *, reason: str = "") -> WorkSnapshot:
-        snapshot = self.require(run_id)
-        if snapshot.terminal:
-            return snapshot
-        snapshot.goal.cancel()
-        snapshot.state = RunState.CANCELLED
-        snapshot.error = str(reason or "cancelled by user")
-        cancelled = self._persist(
+        with self._checkpoint_lock(run_id):
+            snapshot = self.require(run_id)
+            if snapshot.terminal:
+                return snapshot
+            snapshot.goal.cancel()
+            snapshot.state = RunState.CANCELLED
+            snapshot.error = str(reason or "cancelled by user")
+            self._save_snapshot_locked(snapshot)
+        cancelled = self._emit_progress(
             snapshot,
             "run.cancelled",
             {"reason": snapshot.error},
@@ -812,7 +906,7 @@ class WorkHarness:
 
     def fail(self, run_id: str, *, reason: str) -> WorkSnapshot:
         snapshot = self.require(run_id)
-        if snapshot.terminal:
+        if snapshot.terminal or snapshot.state is RunState.PAUSED:
             return snapshot
         snapshot.goal.fail(reason)
         snapshot.state = RunState.FAILED
@@ -877,7 +971,12 @@ class WorkHarness:
         workspace["source"] = "work.execution_root"
         conversation: dict[str, Any] = {}
         if snapshot.conversation_id:
-            conversation = self.conversations.context_window(snapshot.conversation_id)
+            binding = snapshot.execution_options.get("conversation_binding") or {}
+            conversation = self.conversations.context_window(
+                snapshot.conversation_id,
+                workspace_id=str(binding.get("workspace_id") or ""),
+                owner_id=str(binding.get("owner_id") or ""),
+            )
         events = self.events.load_events(snapshot.run_id)[-20:]
         budget: dict[str, Any] = {}
         if snapshot.agent_run_id:
@@ -1000,7 +1099,7 @@ class WorkHarness:
         checkpoint = self.agent_runtime.checkpoint(snapshot.agent_run_id)
         snapshot.agent_checkpoint_id = checkpoint.checkpoint_id
         self._save_snapshot(snapshot)
-        if resume:
+        if resume and not snapshot.terminal and snapshot.state is not RunState.PAUSED:
             self.agent_runtime.resume(snapshot.agent_run_id)
 
     def replace_plan(
@@ -1043,8 +1142,12 @@ class WorkHarness:
         snapshot: WorkSnapshot,
         event_type: str,
         payload: Mapping[str, Any],
+        *,
+        require_current: bool = False,
     ) -> WorkSnapshot:
-        return self._persist(snapshot, event_type, payload)
+        return self._persist(
+            snapshot, event_type, payload, require_current=require_current
+        )
 
     def append_result(self, snapshot: WorkSnapshot, content: str) -> None:
         if not snapshot.conversation_id or not str(content or "").strip():
@@ -1103,8 +1206,26 @@ class WorkHarness:
         snapshot: WorkSnapshot,
         event_type: str,
         payload: Mapping[str, Any],
+        *,
+        require_current: bool = False,
     ) -> WorkSnapshot:
-        self._save_snapshot(snapshot)
+        transition = snapshot.state
+        self._save_snapshot(snapshot, require_current=require_current)
+        if snapshot.state is not transition and event_type in {
+            "work.completed",
+            "run.failed",
+            "work.plan.updated",
+        }:
+            payload = {"discarded_event_type": event_type}
+            event_type = "work.progress.discarded"
+        return self._emit_progress(snapshot, event_type, payload)
+
+    def _emit_progress(
+        self,
+        snapshot: WorkSnapshot,
+        event_type: str,
+        payload: Mapping[str, Any],
+    ) -> WorkSnapshot:
         self.events.emit(
             RunEvent(
                 run_id=snapshot.run_id,
@@ -1118,22 +1239,42 @@ class WorkHarness:
         )
         return snapshot
 
-    def _save_snapshot(self, snapshot: WorkSnapshot) -> WorkSnapshot:
-        key = hashlib.sha256(snapshot.run_id.encode("utf-8")).hexdigest()
-        with file_lock(self.root / ".nous" / f"work-checkpoint-{key}.lock"):
+    def _checkpoint_lock(self, run_id: str):
+        key = hashlib.sha256(run_id.encode("utf-8")).hexdigest()
+        return file_lock(self.root / ".nous" / f"work-checkpoint-{key}.lock")
+
+    def _save_snapshot(
+        self, snapshot: WorkSnapshot, *, require_current: bool = False
+    ) -> WorkSnapshot:
+        with self._checkpoint_lock(snapshot.run_id):
             try:
                 latest = self.require(snapshot.run_id)
             except KeyError:
                 latest = None
             if latest is not None:
+                stale = latest.last_checkpoint_id != snapshot.last_checkpoint_id
+                if stale and require_current:
+                    raise WorkChanged(snapshot.run_id)
                 snapshot.checkpoint_sequence = max(
                     snapshot.checkpoint_sequence, latest.checkpoint_sequence
                 )
-                if latest.state is RunState.CANCELLED:
-                    # A late tool/checkpoint result cannot revive a cancelled
-                    # Work. Preserve new evidence, but fence future admission.
-                    snapshot.state = RunState.CANCELLED
+                if latest.state is RunState.CANCELLED or (
+                    stale
+                    and (
+                        latest.terminal
+                        or latest.state in {RunState.PAUSED, RunState.REPLANNING}
+                    )
+                ):
+                    # Preserve a concurrent control alongside the original tool's
+                    # late observations, artifacts and pending recovery binding.
+                    snapshot.state = latest.state
+                    if (
+                        snapshot.goal.current_plan_revision
+                        != latest.goal.current_plan_revision
+                    ):
+                        snapshot.plan = latest.plan
                     snapshot.goal = latest.goal
+                    snapshot.result = latest.result
                     snapshot.error = latest.error
                     snapshot.reanalysis_reason = latest.reanalysis_reason
             return self._save_snapshot_locked(snapshot)

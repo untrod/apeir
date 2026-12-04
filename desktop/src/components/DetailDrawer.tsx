@@ -13,6 +13,7 @@ import {
   fetchTrace,
   fetchTraceTimeline,
   getRuntimeConfigVersion,
+  inspectWork,
   testModel,
 } from "../lib/api";
 import { useRuntimeConfigVersion } from "../store";
@@ -22,6 +23,7 @@ import { useTheme } from "../theme";
 export type DrawerView =
   | null
   | { kind: "task"; taskId: string }
+  | { kind: "work"; runId: string }
   | { kind: "trace"; traceId: string }
   | { kind: "run"; runId: string }
   | { kind: "node"; nodeId: string }
@@ -77,6 +79,7 @@ export function DetailDrawer({ view, onClose, presentation = "overlay" }: Detail
         </div>
         <div key={JSON.stringify(view)} style={{ flex: 1, overflowY: "auto", padding: space.xl }}>
           {view.kind === "task" && <TaskDetails taskId={view.taskId} />}
+          {view.kind === "work" && <WorkDetails runId={view.runId} />}
           {view.kind === "trace" && <TraceDetails traceId={view.traceId} />}
           {view.kind === "run" && <TaskTimelineDetails taskId={view.runId} />}
           {view.kind === "node" && <NodeDetails nodeId={view.nodeId} />}
@@ -91,9 +94,10 @@ export function DetailDrawer({ view, onClose, presentation = "overlay" }: Detail
 }
 
 function titleFor(view: Exclude<DrawerView, null>, locale: "en" | "zh"): string {
-  if (locale === "zh") return ({ task: "任务详情", trace: "执行时间线", run: "原始运行记录", node: "节点详情", approval: "审批请求", artifact: "制品", verification: "效果核验", "model-observations": "模型观测" })[view.kind];
+  if (locale === "zh") return ({ task: "任务详情", work: "原始任务", trace: "执行时间线", run: "原始运行记录", node: "节点详情", approval: "审批请求", artifact: "制品", verification: "效果核验", "model-observations": "模型观测" })[view.kind];
   switch (view.kind) {
     case "task": return "Task Details";
+    case "work": return "Original Work";
     case "trace": return "Trace Timeline";
     case "run": return "Persisted Run Activity";
     case "node": return "Node Details";
@@ -121,6 +125,17 @@ function TaskDetails({ taskId }: { taskId: string }) {
     <VerificationDetails taskId={taskId} />
     <h3>Persisted activity</h3>
     <TaskTimelineDetails taskId={taskId} />
+  </>;
+}
+
+function WorkDetails({ runId }: { runId: string }) {
+  const { locale } = useTheme();
+  const loader = useCallback(() => inspectWork(runId), [runId]);
+  const { data, loading, error, reload } = useAsync(loader);
+  return <>
+    <button type="button" style={btnSecondary} onClick={reload} disabled={loading}>{locale === "zh" ? "刷新原始任务" : "Refresh original Work"}</button>
+    {loading ? <LoadingView /> : error ? <ErrorView text={error} /> : data?.work ? <ObjectPanel data={data.work} preferred={["run_id", "state", "goal", "result", "last_error"]} /> : <EmptyView text={locale === "zh" ? "原始任务不可用。" : "Original Work unavailable."} />}
+    <TaskTimelineDetails taskId={runId} />
   </>;
 }
 

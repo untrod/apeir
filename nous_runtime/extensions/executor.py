@@ -13,12 +13,20 @@ from jsonschema import SchemaError, ValidationError, validate
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
+from compat.nki_client import NKIError
 from nous_runtime.extensions.models import ToolSpec
 from nous_runtime.extensions.registry import ExtensionRegistry
 
 
+EXECUTION_DENIED = "EXTENSION_EXECUTION_DENIED"
+
+
 class ExtensionExecutionError(RuntimeError):
     pass
+
+
+class ExtensionDispatchRefused(ExtensionExecutionError):
+    """The Kernel refused the original operation before adapter dispatch."""
 
 
 class KernelExecutionClient(Protocol):
@@ -177,6 +185,28 @@ class UnifiedExtensionExecutor:
             raise ExtensionExecutionError(
                 "MCP discovery currently requires one normalized MCP server"
             )
+        assert manifest.provenance is not None
+        operation_id = _operation_id(
+            extension_id,
+            manifest.provenance.digest,
+            "tools/list",
+            _digest({}),
+            idempotency_key,
+        )
+        receipt_id = (
+            f"extension-execution-{operation_id.removeprefix('extension-operation-')}"
+        )
+        with self.registry._writer_lock():
+            current = self.registry.get_record(extension_id) or {}
+            if (
+                current.get("digest") == manifest.provenance.digest
+                and current.get("authority") == "kernel_grant"
+                and current.get("mcp_discovery_receipt") == receipt_id
+            ):
+                return tuple(
+                    ToolSpec(**tool)
+                    for tool in self.registry.read_discovered_tools(extension_id)
+                )
         result = await self._execute_authorized(
             extension_id,
             manifest,
@@ -227,6 +257,9 @@ class UnifiedExtensionExecutor:
                 for tool in tools
             ],
             discovery_receipt_id=result.receipt.receipt_id,
+            expected_digest=result.receipt.content_digest,
+            expected_previous_receipt_id=record.get("mcp_discovery_receipt", ""),
+            expected_authorization_receipt_id=admission["receipt_id"],
         )
         return tuple(tools)
 
@@ -276,14 +309,13 @@ class UnifiedExtensionExecutor:
         assert manifest.provenance is not None
         parameter_hash = _digest(arguments)
         executor = str(manifest.kernel_projection().get("executor") or "")
-        operation_material = {
-            "extension_id": extension_id,
-            "content_digest": manifest.provenance.digest,
-            "operation": operation,
-            "parameter_hash": parameter_hash,
-            "idempotency_key_digest": _digest(idempotency_key),
-        }
-        operation_id = f"extension-operation-{_digest(operation_material)[7:31]}"
+        operation_id = _operation_id(
+            extension_id,
+            manifest.provenance.digest,
+            operation,
+            parameter_hash,
+            idempotency_key,
+        )
         capability_request = next(
             item for item in manifest.capabilities if item.capability == capability
         )
@@ -304,6 +336,32 @@ class UnifiedExtensionExecutor:
                 execution_request,
                 f"extension:{extension_id}:{manifest.provenance.digest}:execute:{idempotency_key}",
             )
+        except NKIError as exc:
+            if exc.code != EXECUTION_DENIED or exc.retryable is not False:
+                raise ExtensionExecutionError(
+                    f"Kernel execution authorization unavailable: {exc}"
+                ) from exc
+            # Claim the original as refused under the dispatch fence. A previous
+            # adapter claim, corrupt claim, or failed write leaves it uncertain.
+            try:
+                with self.registry._writer_lock():
+                    existing = self.registry.read_execution_claim(
+                        extension_id, operation_id
+                    )
+                    refusal = _refusal_claim(
+                        operation_id, manifest.provenance.digest, parameter_hash
+                    )
+                    if existing != refusal:
+                        self.registry.claim_execution(
+                            extension_id, operation_id, refusal
+                        )
+            except (OSError, ValueError) as error:
+                raise ExtensionExecutionError(
+                    "Cannot establish pre-dispatch extension refusal"
+                ) from error
+            raise ExtensionDispatchRefused(
+                "Kernel denied extension execution before dispatch"
+            ) from exc
         except Exception as exc:
             raise ExtensionExecutionError(
                 f"Kernel execution authorization unavailable or denied: {exc}"
@@ -334,6 +392,12 @@ class UnifiedExtensionExecutor:
                     or current_admission.get("receipt_id")
                     != admission.get("receipt_id")
                     or capability not in current_record.get("granted_capabilities", ())
+                    or (
+                        operation.startswith("tools/call:")
+                        and protocol == "mcp"
+                        and current_record.get("mcp_catalog_digest")
+                        != record.get("mcp_catalog_digest")
+                    )
                 ):
                     raise ExtensionExecutionError(
                         "Extension authorization changed before execution"
@@ -470,8 +534,37 @@ def _digest(value: Any) -> str:
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
 
+def _operation_id(
+    extension_id: str,
+    content_digest: str,
+    operation: str,
+    parameter_hash: str,
+    idempotency_key: str,
+) -> str:
+    material = {
+        "extension_id": extension_id,
+        "content_digest": content_digest,
+        "operation": operation,
+        "parameter_hash": parameter_hash,
+        "idempotency_key_digest": _digest(idempotency_key),
+    }
+    return f"extension-operation-{_digest(material)[7:31]}"
+
+
+def _refusal_claim(
+    operation_id: str, content_digest: str, parameter_hash: str
+) -> dict[str, str]:
+    return {
+        "schema": "nous.extension-execution-claim/v1",
+        "state": "refused_before_dispatch",
+        "operation_id": operation_id,
+        "content_digest": content_digest,
+        "input_digest": parameter_hash,
+    }
+
+
 def _validate_permit(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
-    if not isinstance(raw, dict) or not raw.get("allowed"):
+    if not isinstance(raw, dict) or raw.get("allowed") is not True:
         raise ExtensionExecutionError("Kernel denied extension execution")
     for response_key, request_key in (
         ("operation_id", "operation_id"),

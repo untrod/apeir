@@ -6,6 +6,7 @@ import json
 import asyncio
 import getpass
 import os
+import re
 from pathlib import Path
 
 import typer
@@ -233,9 +234,15 @@ def discover_tools(
     extension_id: str,
     registry: Path = typer.Option(default_workspace_path("extensions"), "--registry"),
     endpoint: str = typer.Option("", "--kernel-endpoint"),
+    refresh_id: str = typer.Option(
+        "", "--refresh-id", help="Explicit identity for a new discovery attempt"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Discover an admitted MCP catalog through the existing Kernel executor."""
+
+    if refresh_id and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", refresh_id):
+        raise typer.BadParameter("use a 1–64 character discovery refresh identity")
 
     async def run():
         from dataclasses import asdict
@@ -245,12 +252,12 @@ def discover_tools(
         store, client, _, _ = await _with_services(registry, _endpoint(endpoint))
         try:
             record = store.get_record(extension_id) or {}
+            key = f"discover:{extension_id}:{record.get('digest', '')}"
+            if refresh_id:
+                key += f":refresh:{refresh_id}"
             tools = await UnifiedExtensionExecutor(
                 store, client, {"mcp": McpSdkExecutionAdapter()}
-            ).discover_mcp_tools(
-                extension_id,
-                idempotency_key=f"discover:{extension_id}:{record.get('digest', '')}",
-            )
+            ).discover_mcp_tools(extension_id, idempotency_key=key)
             return {
                 "extension_id": extension_id,
                 "tools": [asdict(tool) for tool in tools],
@@ -260,7 +267,13 @@ def discover_tools(
             await client.close()
 
     try:
-        _emit(asyncio.run(run()), as_json)
+        catalog = asyncio.run(run())
+        if as_json:
+            _emit(catalog, True)
+        else:
+            typer.echo(f"Discovered tools for {extension_id}:")
+            for tool in catalog["tools"]:
+                typer.echo(f"- {tool['name']}")
     except Exception as error:
         typer.echo(
             f"Discovery not confirmed: {error}. Inspect original receipts before retrying.",

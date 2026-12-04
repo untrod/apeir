@@ -1,10 +1,12 @@
 """Actual Gate/Registry HTTP routing; installation grants no Kernel authority."""
 
 import json
+from dataclasses import replace
 
 import pytest
 
 from nous_runtime.extensions.registry import ExtensionRegistry
+from nous_runtime.extensions.adapters import ExtensionInspector
 from tests.extensions.test_extension_executor import make_openapi
 from tests.extensions.test_studio_presentation_api import client as client_fixture
 
@@ -76,6 +78,52 @@ def test_review_install_enable_disable_update_remove_keeps_original_evidence(
     assert "source_manifest" not in audit and "api.example.test" not in audit
 
 
+def test_mcp_config_update_has_immutable_revision_and_resets_enablement(client):
+    call, _, root = client
+    text = json.dumps(
+        {"mcpServers": {"fixture": {"url": "https://mcp.example.test/v1"}}}
+    )
+
+    # A previously installed version predates digest-based MCP revisions.
+    class LegacyInspector(ExtensionInspector):
+        def inspect(self, source):
+            return replace(super().inspect(source), version="0.0.0+imported")
+
+    source = root / "tools.json"
+    source.write_text(text, encoding="utf-8")
+    registry = ExtensionRegistry(root / ".nous" / "extensions", LegacyInspector())
+    first = registry.install(source)
+    assert first.provenance is not None
+    review = call("POST", BASE + "/review", {"source_manifest": text})
+    assert review["data"]["version"] == first.version
+    configured = call(
+        "POST",
+        BASE + "/configure",
+        {
+            "extension_id": first.extension_id,
+            "enabled": True,
+            "expected_digest": first.provenance.digest,
+            "expected_version": first.version,
+        },
+        approve=True,
+    )
+    assert configured["ok"] and configured["data"]["enabled"] is True
+
+    updated_text = text.replace("/v1", "/v2")
+    updated = install(call, updated_text)
+    assert updated["extension_id"] == first.extension_id
+    assert updated["version"] == "0.0.0+imported." + updated["digest"].removeprefix(
+        "sha256:"
+    )
+    assert updated["authority"] == "none" and updated["enabled"] is False
+    old_object = registry.objects / first.provenance.digest.removeprefix("sha256:")
+    assert (
+        json.loads((old_object / "nous.extension.json").read_text())["version"]
+        == first.version
+    )
+    assert registry.verify(first.extension_id).version == updated["version"]
+
+
 @pytest.mark.parametrize(
     "body",
     [
@@ -96,6 +144,12 @@ def test_review_install_enable_disable_update_remove_keeps_original_evidence(
             }
         },
         {"openapi": "3.1.0", "info": {"title": "Invalid"}, "paths": {}},
+        {
+            "mcpServers": {
+                "first": {"url": "https://first.example.test/mcp"},
+                "second": {"url": "https://second.example.test/mcp"},
+            }
+        },
     ],
 )
 def test_unsafe_or_unsupported_import_never_installs(client, body):

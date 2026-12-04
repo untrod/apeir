@@ -1427,44 +1427,91 @@ def handle_runtime_dashboard() -> dict[str, Any]:
         return err_response("RUNTIME_DASHBOARD_ERROR", str(exc))
 
 
-def handle_runtime_runs(limit: int = 20) -> dict[str, Any]:
+def _visible_conversation_runs(root, runs, workspace_id, owner_id):
+    """Scope conversation-linked events while retaining workspace-level runs."""
+    from nous_runtime.conversation.store import ConversationStore
+
+    if not (Path(root) / ".nous" / "conversations.db").exists():
+        return [run for run in runs if not _run_conversation(run)]
+    store = ConversationStore(root)
+    visibility = store.linked_run_visibility(
+        [run.run_id for run in runs], workspace_id=workspace_id, owner_id=owner_id
+    )
+    return [
+        run
+        for run in runs
+        if visibility.get(run.run_id, True)
+        and (
+            not (conversation_id := _run_conversation(run))
+            or store.get(conversation_id, workspace_id=workspace_id, owner_id=owner_id)
+            is not None
+        )
+    ]
+
+
+def _run_conversation(run) -> str:
+    metadata = run.metadata or {}
+    conversation_id = str(metadata.get("conversation_id") or "")
+    session_id = str(metadata.get("session_id") or "")
+    return conversation_id or (session_id if session_id.startswith("conv_") else "")
+
+
+def handle_runtime_runs(
+    limit: int = 20, *, params: dict[str, Any] | None = None, authorization_context=None
+) -> dict[str, Any]:
     """List canonical runs from the existing EventStream."""
+    from nous_runtime.conversation.scope import conversation_scope
     from nous_runtime.events import EventStream
 
-    root = os.environ.get("NOUS_WORKSPACE_ROOT", ".")
-    return ok_response(
-        [
-            item.to_dict()
-            for item in EventStream(root).list_runs(limit=max(1, min(int(limit), 200)))
-        ]
+    params = params or {}
+    workspace_id, owner_id = conversation_scope(
+        authorization_context, params.get("workspace_id")
     )
+    maximum = max(1, min(int(params.get("limit", limit)), 200))
+    root = os.environ.get("NOUS_WORKSPACE_ROOT", ".")
+    runs = _visible_conversation_runs(
+        root, EventStream(root).list_runs(limit=200), workspace_id, owner_id
+    )
+    return ok_response([item.to_dict() for item in runs[:maximum]])
 
 
 def handle_run_events(
     run_id: str,
     after_sequence: int = 0,
     limit: int = 200,
+    *,
+    params: dict[str, Any] | None = None,
+    authorization_context=None,
 ) -> dict[str, Any]:
     """Replay canonical persisted events for one Runtime run."""
+    from nous_runtime.conversation.scope import conversation_scope
     from nous_runtime.events import EventStream
 
-    stream = EventStream(os.environ.get("NOUS_WORKSPACE_ROOT", "."))
-    if stream.get_run(run_id) is None:
-        return err_response("NOUS_NOT_FOUND", f"Run not found: {run_id}")
+    params = params or {}
+    workspace_id, owner_id = conversation_scope(
+        authorization_context, params.get("workspace_id")
+    )
+    after_sequence = max(0, int(params.get("after_sequence", after_sequence)))
+    limit = max(1, min(int(params.get("limit", limit)), 1000))
+    root = os.environ.get("NOUS_WORKSPACE_ROOT", ".")
+    stream = EventStream(root)
+    run = stream.get_run(run_id)
+    if run is None or not _visible_conversation_runs(
+        root, [run], workspace_id, owner_id
+    ):
+        return err_response("NOUS_NOT_FOUND", "Run is unavailable")
     events = list(
         stream.iter_persisted_events(
             run_id,
-            after_sequence=max(0, int(after_sequence)),
-            limit=max(1, min(int(limit), 1000)),
+            after_sequence=after_sequence,
+            limit=limit,
         )
     )
     return ok_response(
         {
             "run_id": run_id,
             "events": [event.to_dict() for event in events],
-            "next_after_sequence": events[-1].sequence
-            if events
-            else max(0, int(after_sequence)),
+            "next_after_sequence": events[-1].sequence if events else after_sequence,
         }
     )
 
@@ -1473,8 +1520,20 @@ def handle_global_search(
     q: str = "",
     limit: int = 40,
     scope: str = "all",
+    *,
+    params: dict[str, Any] | None = None,
+    authorization_context=None,
 ) -> dict[str, Any]:
     """Search bounded Runtime metadata and workspace content."""
+    from nous_runtime.conversation.scope import conversation_scope
+
+    params = params or {}
+    workspace_id, owner_id = conversation_scope(
+        authorization_context, params.get("workspace_id")
+    )
+    q = params.get("q", q)
+    limit = params.get("limit", limit)
+    scope = params.get("scope", scope)
     query = str(q or "").strip()
     if len(query) < 2:
         return ok_response({"query": query, "results": [], "count": 0})
@@ -1504,7 +1563,9 @@ def handle_global_search(
             from nous_runtime.conversation import ConversationStore
 
             store = ConversationStore(root)
-            conversations = store.list(limit=200)
+            conversations = store.list(
+                workspace_id=workspace_id, owner_id=owner_id, limit=200
+            )
             for conversation in conversations:
                 if needle in conversation.title.casefold():
                     add(
@@ -1513,7 +1574,9 @@ def handle_global_search(
                         conversation.title or "Conversation",
                         conversation.updated_at,
                     )
-            for message in store.search_messages(query, limit=maximum):
+            for message in store.search_messages(
+                query, workspace_id=workspace_id, owner_id=owner_id, limit=maximum
+            ):
                 add(
                     "conversation",
                     message.conversation_id,
@@ -1559,7 +1622,10 @@ def handle_global_search(
         try:
             from nous_runtime.events import EventStream
 
-            for run in EventStream(root).list_runs(limit=200):
+            runs = _visible_conversation_runs(
+                root, EventStream(root).list_runs(limit=200), workspace_id, owner_id
+            )
+            for run in runs:
                 searchable = " ".join((run.run_id, run.task_id, str(run.metadata)))
                 if needle in searchable.casefold():
                     add("run", run.run_id, run.task_id or run.run_id, run.state.value)
@@ -1758,17 +1824,20 @@ def handle_chat_runtime(
 ) -> dict[str, Any]:
     try:
         from nous_runtime.chat import ChatRequest, ChatRuntime
+        from nous_runtime.conversation.scope import conversation_scope
 
         temporary_memory = body.get("temporary_memory", False)
         if type(temporary_memory) is not bool:
             return err_response(
                 "NOUS_INVALID_REQUEST", "Temporary memory must be boolean."
             )
-        subject_id = getattr(authorization_context, "subject_id", "") or "local"
+        workspace_id, subject_id = conversation_scope(
+            authorization_context, str(body.get("workspace_id") or "default")
+        )
         response = ChatRuntime(os.environ.get("NOUS_WORKSPACE_ROOT", ".")).send(
             ChatRequest(
                 text=str(body.get("text") or ""),
-                workspace_id=str(body.get("workspace_id") or "default"),
+                workspace_id=workspace_id,
                 owner_id=subject_id,
                 conversation_id=str(body.get("conversation_id") or ""),
                 attachment_ids=tuple(
@@ -1809,6 +1878,36 @@ def handle_chat_runtime(
         return err_response("NOUS_INVALID_REQUEST", str(exc))
     except Exception as exc:
         return err_response("NOUS_CHAT_ERROR", str(exc))
+
+
+def handle_get_chat_request(
+    request_id: str, params: dict[str, Any] | None = None, *, authorization_context=None
+) -> dict[str, Any]:
+    from nous_runtime.chat.runtime import chat_turn_id
+    from nous_runtime.conversation import ConversationStore
+    from nous_runtime.conversation.scope import conversation_scope
+
+    if authorization_context is None:
+        return err_response(
+            "NOUS_UNAUTHENTICATED", "Chat recovery requires authenticated identity."
+        )
+    try:
+        workspace_id, owner_id = conversation_scope(
+            authorization_context, str((params or {}).get("workspace_id") or "default")
+        )
+        chat_turn_id(request_id)
+    except ValueError:
+        return err_response("NOUS_NOT_FOUND", "Original chat request is unavailable.")
+    original = ConversationStore(
+        os.environ.get("NOUS_WORKSPACE_ROOT", ".")
+    ).get_chat_turn(
+        request_id,
+        owner_id=owner_id,
+        workspace_id=workspace_id,
+    )
+    if original is None:
+        return err_response("NOUS_NOT_FOUND", "Original chat request is unavailable.")
+    return ok_response(original)
 
 
 def handle_ide_runtime(
@@ -1871,6 +1970,7 @@ ROUTES = {
     ("GET", "/api/v1/traces/{trace_id}/timeline"): handle_trace_timeline,
     ("POST", "/api/v1/runtime/run"): handle_runtime_run,
     ("POST", "/api/v1/chat"): handle_chat_runtime,
+    ("GET", "/api/v1/chat/requests/{request_id}"): handle_get_chat_request,
     ("POST", "/api/v1/ide/runtime"): handle_ide_runtime,
     ("GET", "/api/v1/runtime/sessions"): handle_runtime_sessions,
     ("GET", "/api/v1/runtime/dashboard"): handle_runtime_dashboard,
@@ -2019,6 +2119,7 @@ DEVELOPER_AUTHENTICATED_ROUTES = (
     | set(STUDIO_EXTENSION_ROUTES.values())
     | set(WORKFLOW_ROUTES.values())
     | set(MEMORY_ROUTES.values())
+    | {handle_get_chat_request}
 )
 
 # Research routes - governed network, Source, Snapshot, and Evidence
@@ -2068,11 +2169,21 @@ try:
 except ImportError:
     pass
 
+CONVERSATION_SCOPED_ROUTES = {
+    handle_runtime_runs,
+    handle_run_events,
+    handle_global_search,
+}
+
 # Control Plane routes — unified v1 API for desktop
 try:
-    from nous_runtime.control_plane.routes import CONTROL_PLANE_ROUTES
+    from nous_runtime.control_plane.routes import (
+        CONTROL_PLANE_ROUTES,
+        CONVERSATION_SCOPED_ROUTES as CONVERSATION_HTTP_HANDLERS,
+    )
 
     ROUTES.update(CONTROL_PLANE_ROUTES)
+    CONVERSATION_SCOPED_ROUTES.update(CONVERSATION_HTTP_HANDLERS)
     from nous_runtime.api.desktop_routes import handle_tasks_list
     from nous_runtime.api.task_center_routes import (
         handle_task_artifacts as project_task_artifacts,
@@ -2529,6 +2640,7 @@ def route(
         handler in OPERATIONS_ROUTES.values()
         or handler in DEVELOPER_AUTHENTICATED_ROUTES
         or handler in AUTOMATION_AUTHENTICATED_ROUTES
+        or handler in CONVERSATION_SCOPED_ROUTES
         or handler is handle_approval_action
     ):
         from nous_runtime.control_plane.auth import add_cors_headers
@@ -2552,6 +2664,12 @@ def route(
 
     try:
         authorization_context = _authentication_context(auth, surface=surface)
+        if (
+            handler in CONVERSATION_SCOPED_ROUTES
+            and surface in {"server", "api", "control_plane"}
+            and authorization_context is None
+        ):
+            return err_response("NOUS_UNAUTHENTICATED", "Authentication required")
         if (
             authorization_context is not None
             and authorization_context.authn_method == "oidc_pkce"
@@ -2616,6 +2734,7 @@ def route(
             handler in OPERATIONS_ROUTES.values()
             or handler in DEVELOPER_AUTHENTICATED_ROUTES
             or handler in AUTOMATION_AUTHENTICATED_ROUTES
+            or handler in CONVERSATION_SCOPED_ROUTES
         ):
             parameters = inspect.signature(handler).parameters
             arguments = {}

@@ -495,6 +495,60 @@ print(r.start(d.workflow_id,d.version,idempotency_key="overview-original").run_i
   await page.screenshot({ path: info.outputPath("overview-v2-source-browser.png"), fullPage: true });
 });
 
+test("Studio retries transient startup reads and restores the model roster", async ({ page }) => {
+  let failedStatus = false;
+  let modelReads = 0;
+  await page.route("**/api/v1/status", async route => {
+    if (failedStatus) { await route.continue(); return; }
+    failedStatus = true;
+    await route.fulfill({ status: 503, headers: { "Access-Control-Allow-Origin": "*" }, json: { ok: false, error: { code: "TEMPORARY_UNAVAILABLE", message: "Temporary test interruption" } } });
+  });
+  page.on("request", request => { if (new URL(request.url()).pathname === "/api/v1/models") modelReads++; });
+  await open(page);
+  await expect.poll(() => modelReads).toBeGreaterThan(0);
+  const chat = page.getByRole("region", { name: "AI conversation", exact: true });
+  await expect(chat.getByRole("combobox", { name: "Model", exact: true })).toBeEnabled();
+  expect(failedStatus).toBe(true);
+});
+
+test("Studio submits the same original Work only after independent approval", async ({ page }) => {
+  await open(page);
+  const chat = page.getByRole("region", { name: "AI conversation", exact: true });
+  const draft = chat.getByRole("textbox", { name: "Message", exact: true });
+  const run = chat.getByRole("button", { name: "Run as Work", exact: true });
+  const objective = "Inspect the workspace for the approved Work handoff";
+  await draft.fill(objective);
+  await chat.getByRole("combobox", { name: "Mode", exact: true }).selectOption("read_only");
+  const posted: Record<string, unknown>[] = [];
+  page.on("request", request => { if (request.method() === "POST" && request.url().endsWith("/api/v1/work")) posted.push(request.postDataJSON()); });
+  const proposed = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/api/v1/work"));
+  await run.click();
+  const envelope = await (await proposed).json();
+  expect(envelope.error.code).toBe("NOUS_APPROVAL_REQUIRED");
+  const requestId = envelope.error.details.approval_request_id;
+  await expect(draft).toHaveValue(objective);
+  await expect(chat.getByRole("button", { name: "Review Work approval", exact: true })).toBeVisible();
+
+  const child = spawn(globalThis.process.env.APEIR_TEST_PYTHON || "python", ["-m", "nous_runtime.cli.main", "--no-intelligence", "approval", "approve", requestId], {
+    cwd: runtimes[0].directory, env: { ...globalThis.process.env, PYTHONPATH: resolve(".."), NOUS_WORKSPACE_ROOT: runtimes[0].directory }, stdio: "ignore",
+  });
+  producers.push(child);
+  expect(await new Promise<number | null>((resolve, reject) => { child.once("exit", resolve); child.once("error", reject); })).toBe(0);
+  const admitted = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/api/v1/work"));
+  await run.click();
+  const original = await (await admitted).json();
+  expect(original.ok, JSON.stringify(original)).toBe(true);
+  expect(posted).toHaveLength(2);
+  expect(posted[1]).toEqual(posted[0]);
+  expect(posted[0].idempotency_key).toMatch(/^[a-f0-9-]{36}$/);
+  expect(posted[0].read_only).toBe(true);
+  await expect(draft).toHaveValue("");
+  const read = page.waitForResponse(response => response.request().method() === "GET" && response.url().endsWith(`/api/v1/work/${original.data.work.run_id}`));
+  await chat.getByRole("button", { name: "Open original Work", exact: true }).click();
+  expect((await (await read).json()).data.work.run_id).toBe(original.data.work.run_id);
+  await expect(page.getByRole("heading", { name: "Original Work", exact: true })).toBeVisible();
+});
+
 test("Chat stops waiting without claiming backend cancellation or resubmitting the original Run", async ({ page }, info) => {
   await open(page);
   await revealView(page, "Chat");
@@ -512,6 +566,7 @@ test("Chat stops waiting without claiming backend cancellation or resubmitting t
       // Hold an actual model-disabled Runtime response, not a fabricated reply.
       const response = await route.fetch();
       const reply = await response.json();
+      expect(reply.ok, JSON.stringify(reply)).toBe(true);
       expect(reply.data.status).toBe("failed");
       expect(reply.data.model_id).toBe("");
       expect(reply.data.message).toMatch(/no configured model|no model route/i);
@@ -557,6 +612,14 @@ test("Chat stops waiting without claiming backend cancellation or resubmitting t
       follow_up_draft_retained: await draft.inputValue() === "Keep this follow-up draft",
     }, null, 2));
     await page.screenshot({ path: info.outputPath("chat-original-run-after-stop-source.png"), fullPage: true });
+    const restored = page.waitForResponse(response => response.request().method() === "GET" && response.url().endsWith(`/api/v1/chat/requests/${original}`));
+    await page.reload();
+    await expect(chat).toBeVisible();
+    const recovered = await (await restored).json();
+    expect(recovered.ok).toBe(true);
+    expect(recovered.data.status).toBe("failed");
+    expect(recovered.data.run_id).toBe(original);
+    expect(submissions).toBe(1);
   } finally { release(); if (submissions) await routeSettled; }
 });
 
