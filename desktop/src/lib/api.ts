@@ -372,11 +372,12 @@ export function savedMemoryRequest<T>(action?: Record<string, unknown>) {
 
 // Chat / Runtime
 export const fetchConversations = () =>
-  api<{ conversations: Conversation[] }>("/api/v1/conversations");
+  api<{ conversations: Conversation[] }>("/api/v1/conversations", { credentials: "omit" });
 
-export const fetchConversation = (conversationId: string) =>
-  api<Conversation & { messages: Message[] }>(
-    `/api/v1/conversations/${encodeURIComponent(conversationId)}`,
+export const fetchConversation = (conversationId: string, beforeSequence?: number) =>
+  api<Conversation & { messages: Message[]; next_before_sequence?: number | null }>(
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}${beforeSequence ? `?before_sequence=${beforeSequence}` : ""}`,
+    { credentials: "omit" },
   );
 
 type ChatResult = {

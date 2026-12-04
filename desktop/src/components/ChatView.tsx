@@ -286,6 +286,8 @@ function ChatSession({
     id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; providerId?: string; runtimeStatus?: string; proposalId?: string; cards?: RuntimeEventEnvelope[];
   }>>([]);
   const [loading, setLoading] = useState(false);
+  const [historyCursor, setHistoryCursor] = useState<number | null>(null);
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [temporaryMemory, setTemporaryMemory] = useState(false);
   const [memorySuggestion, setMemorySuggestion] = useState<MemorySuggestion | null>(null);
   const [memoryBusy, setMemoryBusy] = useState(false);
@@ -365,7 +367,8 @@ function ChatSession({
     fetchConversation(conversationId)
       .then((conversation) => {
         if (cancelled || !currentView()) return;
-        const { messages: history, ...summary } = conversation;
+        const { messages: history, next_before_sequence, ...summary } = conversation;
+        setHistoryCursor(next_before_sequence ?? null);
         if (summary.temporary_memory) setTemporaryMemory(true);
         entityStore.upsertConversations([summary]);
         entityStore.upsertMessages(history || []);
@@ -383,6 +386,22 @@ function ChatSession({
       cancelled = true;
     };
   }, [conversationId, currentView]);
+
+  async function loadEarlierMessages() {
+    if (!conversationId || !historyCursor || loadingHistory || !currentView()) return;
+    setLoadingHistory(true);
+    try {
+      const page = await fetchConversation(conversationId, historyCursor);
+      if (!currentView()) return;
+      followMessages.current = false;
+      entityStore.upsertMessages(page.messages || []);
+      setHistoryCursor(page.next_before_sequence ?? null);
+    } catch (error) {
+      if (currentView()) toast.error(t("Earlier messages could not be loaded", "无法加载更早的消息"), error instanceof Error ? error.message : undefined);
+    } finally {
+      if (currentView()) setLoadingHistory(false);
+    }
+  }
 
   const terminalChat = useCallback((result: Awaited<ReturnType<typeof runPrompt>>, requestId: string, events: RuntimeEventEnvelope[]) => {
     const failed = result.status === "failed" || result.status === "selected_input_rejected";
@@ -683,6 +702,9 @@ function ChatSession({
 
       {/* Messages */}
       <div ref={messagesRef} aria-label={t("Conversation messages", "对话消息")} onScroll={event => { const box = event.currentTarget; followMessages.current = box.scrollHeight - box.scrollTop - box.clientHeight < 48; }} style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: `${space.xl} ${space.xl} 0` }}>
+        {historyCursor !== null && <button type="button" style={btnSecondary} disabled={loadingHistory} onClick={() => void loadEarlierMessages()}>
+          {loadingHistory ? t("Loading earlier messages…", "正在加载更早的消息…") : t("Load earlier messages", "加载更早的消息")}
+        </button>}
         {!hydrated && !readOnly ? (
           <div style={{ padding: space.xl, color: colors.textTertiary, fontSize: typo.sm }}>
             {t("Loading conversation…", "正在加载对话…")}
