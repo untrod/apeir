@@ -710,15 +710,21 @@ class WorkflowRuntime:
                         )
                     except FutureTimeout:
                         future.cancel()
+                        timeout_error = (
+                            f"step timed out after {step.timeout_seconds} seconds"
+                        )
+                        pure = snapshot["side_effect_class"] in _PURE_EFFECTS
                         return self._record_step(
                             run,
                             step,
                             binding,
                             attempts,
                             snapshot,
-                            "unknown",
+                            "failed" if pure else "unknown",
                             {},
-                            f"step timed out after {step.timeout_seconds} seconds; reconcile the original attempt",
+                            timeout_error
+                            if pure
+                            else timeout_error + "; reconcile the original attempt",
                             data_binding=data_binding,
                         )
                     except WorkflowOutcomeUnknown as exc:
