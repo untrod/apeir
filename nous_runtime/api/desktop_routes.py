@@ -353,14 +353,30 @@ def _work_submission(body, *, authorization_context=None, lookup_only=False):
             and not (Path(_workspace()) / ".nous" / "checkpoints.db").exists()
         ):
             return None
+        from nous_runtime.conversation.scope import conversation_scope
+        from nous_runtime.conversation.store import ConversationStore
+
+        workspace_id, owner_id = conversation_scope(
+            authorization_context, body.get("workspace_id")
+        )
+        conversation_id = str(body.get("conversation_id") or "")
+        if (
+            conversation_id
+            and ConversationStore(_workspace()).get(
+                conversation_id, workspace_id=workspace_id, owner_id=owner_id
+            )
+            is None
+        ):
+            return err("NOUS_NOT_FOUND", "Conversation is unavailable")
         supervisor = get_work_supervisor(_workspace())
         submit = supervisor.find_submission if lookup_only else supervisor.start
         snapshot = submit(
             objective,
             constraints=constraints,
             completion_criteria=tuple(str(item) for item in criteria),
-            conversation_id=str(body.get("conversation_id") or ""),
-            owner_id=str(body.get("owner_id") or "local"),
+            conversation_id=conversation_id,
+            owner_id=owner_id,
+            conversation_workspace_id=workspace_id,
             preferred_model=str(body.get("preferred_model") or ""),
             read_only=bool(body.get("read_only", False)),
             max_iterations=int(body.get("max_iterations") or 32),

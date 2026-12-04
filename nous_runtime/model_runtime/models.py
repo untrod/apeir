@@ -435,6 +435,9 @@ class ModelInstance:
 class ModelRequest:
     task_id: str
     _input_admission: Any = field(default=None, repr=False, compare=False, kw_only=True)
+    _saved_memory_check: Callable[[], bool] | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
     _on_dispatch: Callable[[str, str, int], None] | None = field(
         default=None, repr=False, compare=False, kw_only=True
     )

@@ -177,10 +177,19 @@ def test_concurrent_ticks_share_one_atomic_original_run(consumer, calendar):
     assert consumer.store.checkpoints(run_id)["result"]["attempts"] == 1
 
 
+@pytest.mark.parametrize("trigger", ["cron", "schedule"])
 def test_restart_after_claim_recovers_original_pending_occurrence(
-    consumer, calendar, monkeypatch
+    consumer, calendar, monkeypatch, trigger
 ):
-    binding = bind(consumer)
+    if trigger == "schedule":
+        binding = bind(
+            consumer,
+            trigger=trigger,
+            cron="",
+            due_at=(START + timedelta(minutes=1)).isoformat(),
+        )
+    else:
+        binding = bind(consumer)
     calendar[0] += timedelta(minutes=1)
     with monkeypatch.context() as patch:
         patch.setattr(
@@ -199,6 +208,55 @@ def test_restart_after_claim_recovers_original_pending_occurrence(
     result = restarted.run_due()[0]
     assert result["run_id"] == original["run_id"] and result["state"] == "completed"
     assert len(consumer.store.automation_history(binding["id"])) == 1
+    assert consumer.store.checkpoints(original["run_id"])["result"]["attempts"] == 1
+    if trigger == "schedule":
+        assert restarted.run_due() == []
+
+
+def test_one_shot_recovery_respects_disabled_and_cancelled_original(consumer, calendar):
+    binding = bind(consumer, trigger="schedule", cron="", due_at=START.isoformat())
+    original = consumer.store.claim_automation_run(
+        binding["id"], "due:" + binding["due_at"]
+    )
+    restarted = AutomationConsumer(
+        consumer.root, gate=consumer.gate, clock=consumer.clock
+    )
+
+    consumer.store.set_automation_enabled(binding["id"], False)
+    assert restarted.run_due() == []
+    assert consumer.store.get_run(original.run_id).state is WorkflowState.PENDING
+    assert restarted.cancel(binding["id"], original.run_id)["state"] == "cancelled"
+    consumer.store.set_automation_enabled(binding["id"], True)
+    assert restarted.run_due() == []
+    assert (
+        consumer.store.automation_history(binding["id"])[0]["run"]["run_id"]
+        == original.run_id
+    )
+    assert consumer.store.checkpoints(original.run_id) == {}
+
+
+def test_pending_one_shot_tick_cannot_resume_concurrently_started_run(
+    consumer, calendar
+):
+    binding = bind(consumer, trigger="schedule", cron="", due_at=START.isoformat())
+    original = consumer.store.claim_automation_run(
+        binding["id"], "due:" + binding["due_at"]
+    )
+    restarted = AutomationConsumer(
+        consumer.root, gate=consumer.gate, clock=consumer.clock
+    )
+
+    # The original changes after the timer admits its PENDING view. A tick has
+    # authority to start only an unstarted run, so it cannot switch to resume.
+    def concurrent_start():
+        consumer.store.update_run(original.run_id, state=WorkflowState.RUNNING)
+
+    restarted.before_consume = concurrent_start
+    result = restarted.run_due()
+    assert [(item["run_id"], item["state"]) for item in result] == [
+        (original.run_id, "running")
+    ]
+    assert consumer.store.checkpoints(original.run_id) == {}
 
 
 @pytest.mark.parametrize(

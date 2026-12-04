@@ -70,6 +70,13 @@ _VOLATILE_OBSERVATION_TOOLS = {
     "shell_stdout",
     "shell_stderr",
 }
+_WAITING_STATES = {
+    RunState.PAUSED,
+    RunState.WAITING_USER,
+    RunState.WAITING_FOR_APPROVAL,
+    RunState.BLOCKED,
+    RunState.RECOVERY_REQUIRED,
+}
 
 
 class AgentLoop:
@@ -94,8 +101,10 @@ class AgentLoop:
             tools=tools,
             max_iterations=maximum,
         )
+        if snapshot.terminal or snapshot.state in _WAITING_STATES:
+            return snapshot
         snapshot = self._prepare_governed_context(snapshot, tools, agent_run_id)
-        if snapshot.terminal:
+        if snapshot.terminal or snapshot.state in _WAITING_STATES:
             return snapshot
         if (
             str(snapshot.pending_action.get("recovery_policy") or "")
@@ -135,10 +144,7 @@ class AgentLoop:
                 agent_run_id,
             )
             snapshot = self.harness.require(snapshot.run_id)
-            if snapshot.state in {
-                RunState.WAITING_FOR_APPROVAL,
-                RunState.RECOVERY_REQUIRED,
-            }:
+            if snapshot.terminal or snapshot.state in _WAITING_STATES:
                 self.harness.checkpoint_agent(snapshot, resume=False)
                 return snapshot
             self.harness.persist_progress(
@@ -157,13 +163,7 @@ class AgentLoop:
             snapshot = self.harness.refresh(snapshot)
             if snapshot.terminal:
                 return snapshot
-            if snapshot.state in {
-                RunState.PAUSED,
-                RunState.WAITING_USER,
-                RunState.WAITING_FOR_APPROVAL,
-                RunState.BLOCKED,
-                RunState.RECOVERY_REQUIRED,
-            }:
+            if snapshot.state in _WAITING_STATES:
                 self.harness.checkpoint_agent(snapshot, resume=False)
                 return snapshot
 
@@ -171,7 +171,11 @@ class AgentLoop:
             agent_run_id = self.harness.ensure_agent(
                 snapshot, tools=tools, max_iterations=maximum
             )
+            if snapshot.terminal or snapshot.state in _WAITING_STATES:
+                self.harness.checkpoint_agent(snapshot, resume=False)
+                return snapshot
             self._reconcile_plan_progress(snapshot)
+            context = self.harness.context_for(snapshot, recovering=recovering)
             self.harness.persist_progress(
                 snapshot,
                 "work.analysis",
@@ -185,9 +189,9 @@ class AgentLoop:
                     "recovering": recovering,
                     "trigger": snapshot.reanalysis_reason,
                 },
+                require_current=True,
             )
             decision_checkpoint_id = snapshot.last_checkpoint_id
-            context = self.harness.context_for(snapshot, recovering=recovering)
             captured: dict[str, Any] = {}
 
             def deliberate(_request: Any) -> Any:
@@ -222,13 +226,7 @@ class AgentLoop:
                             "automatic_replay": False,
                         },
                     )
-                if snapshot.state in {
-                    RunState.PAUSED,
-                    RunState.WAITING_USER,
-                    RunState.WAITING_FOR_APPROVAL,
-                    RunState.BLOCKED,
-                    RunState.RECOVERY_REQUIRED,
-                }:
+                if snapshot.state in _WAITING_STATES:
                     self.harness.checkpoint_agent(snapshot, resume=False)
                     return snapshot
                 snapshot.reanalysis_reason = (
@@ -553,7 +551,7 @@ class AgentLoop:
 
             if decision.tool_name:
                 self._execute_tool(snapshot, decision, tools, agent_run_id)
-                if snapshot.state is RunState.RECOVERY_REQUIRED:
+                if snapshot.terminal or snapshot.state in _WAITING_STATES:
                     self.harness.checkpoint_agent(snapshot, resume=False)
                     return snapshot
                 execution = self.harness.agent_runtime.require(agent_run_id)
@@ -633,6 +631,8 @@ class AgentLoop:
                 tools,
                 agent_run_id,
             )
+            if snapshot.terminal or snapshot.state in _WAITING_STATES:
+                return snapshot
             self.harness.checkpoint_agent(snapshot, resume=True)
 
         candidates = tuple(
@@ -656,6 +656,8 @@ class AgentLoop:
                 tools,
                 agent_run_id,
             )
+            if snapshot.terminal or snapshot.state in _WAITING_STATES:
+                return snapshot
             self.harness.checkpoint_agent(snapshot, resume=True)
         if "skill_load" not in snapshot.loaded_tools:
             return snapshot
@@ -672,7 +674,10 @@ class AgentLoop:
             tools,
             agent_run_id,
         )
-        self.harness.checkpoint_agent(snapshot, resume=True)
+        self.harness.checkpoint_agent(
+            snapshot,
+            resume=not snapshot.terminal and snapshot.state not in _WAITING_STATES,
+        )
         return snapshot
 
     @staticmethod
@@ -869,6 +874,7 @@ class AgentLoop:
                 "tool": decision.tool_name,
                 "step_id": step_id,
             },
+            require_current=True,
         )
         known = self.harness._tool_names(tools)
         execute = getattr(tools, "execute", None) if tools is not None else None
@@ -900,6 +906,7 @@ class AgentLoop:
             snapshot,
             "work.action.dispatched",
             {"action": dict(snapshot.pending_action)},
+            require_current=True,
         )
         if decision.tool_name not in known or not callable(execute):
             result: Any = {
@@ -1148,8 +1155,14 @@ class AgentLoop:
             and not ok
             and effect_class in {"write", "execute", "unknown"}
         ):
-            # A failed response is not evidence that the effect did not happen.
-            normalized["recovery_required"] = True
+            from nous_runtime.extensions.work_tools import original_dispatch_refused
+
+            # A failed response requires recovery unless the current Work's
+            # original operation has a persisted pre-dispatch refusal.
+            if not original_dispatch_refused(
+                tools, snapshot, decision.tool_name, decision.tool_arguments, normalized
+            ):
+                normalized["recovery_required"] = True
         if self._effect_outcome_requires_recovery(effect_class, normalized):
             reason = (
                 f"tool {decision.tool_name} has an uncertain effect outcome; "
@@ -1894,12 +1907,6 @@ class AgentLoop:
             decision.output if decision.output is not None else decision.summary
         )
         snapshot.current_step = ""
-        execution = self.harness.agent_runtime.require(snapshot.agent_run_id)
-        if execution.state is AgentExecutionState.RUNNING:
-            self.harness.agent_runtime.complete(
-                snapshot.agent_run_id,
-                message=decision.summary,
-            )
         self.harness.persist_progress(
             snapshot,
             "work.completed",
@@ -1908,6 +1915,14 @@ class AgentLoop:
                 "plan_revision": snapshot.plan.revision if snapshot.plan else 0,
             },
         )
+        if snapshot.state is not RunState.COMPLETED:
+            return snapshot
+        execution = self.harness.agent_runtime.require(snapshot.agent_run_id)
+        if execution.state is AgentExecutionState.RUNNING:
+            self.harness.agent_runtime.complete(
+                snapshot.agent_run_id,
+                message=decision.summary,
+            )
         self.harness.append_result(snapshot, str(snapshot.result))
         return snapshot
 

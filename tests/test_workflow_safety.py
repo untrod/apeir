@@ -700,3 +700,51 @@ def test_generic_capability_handler_cannot_retry_another_contract_action(tmp_pat
     runtime.register(spec)
     assert runtime.start(spec.workflow_id, spec.version).state is WorkflowState.UNKNOWN
     assert calls == []
+
+
+def test_timeout_reports_unknown_while_fencing_the_original_handler(tmp_path):
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def handle(_step, context):
+        calls.append(context["run_id"])
+        entered.set()
+        assert release.wait(10)
+        return {"late": True}
+
+    spec = definition(
+        WorkflowStep(
+            "effect",
+            StepType.CAPABILITY,
+            "bounded",
+            timeout_seconds=0.1,
+        )
+    )
+    handlers = {"bounded": handle}
+    policies = {
+        "bounded": policy(
+            capability_id="bounded", effect="external_write", reconcile=True
+        )
+    }
+    runtime = WorkflowRuntime(
+        str(tmp_path), handlers=handlers, handler_policies=policies
+    )
+    runtime.register(spec)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(runtime.start, spec.workflow_id, spec.version)
+        try:
+            assert entered.wait(4)
+            original = pending.result(timeout=4)
+            assert original.state is WorkflowState.UNKNOWN
+            reopened = WorkflowRuntime(
+                str(tmp_path), handlers=handlers, handler_policies=policies
+            )
+            assert reopened.resume(original.run_id).state is WorkflowState.UNKNOWN
+            checkpoint = reopened.store.checkpoints(original.run_id)["effect"]
+            assert checkpoint["attempts"] == 1
+            assert "timed out" in checkpoint["error"]
+            assert calls == [original.run_id]
+        finally:
+            release.set()

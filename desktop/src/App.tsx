@@ -744,16 +744,23 @@ function AppShell() {
   // Handle bootstrap completion
   useEffect(() => {
     let active = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let retryDelay = 1000;
     const current = captureRuntimeConnection();
     const native = "__TAURI_INTERNALS__" in window;
     setConnected(false);
     if (bootstrapStatus.state === "ready" || !native || setupDismissed) {
       // Hydrate store and load data
-      const ready = testConnection();
-      ready.then(async reachable => {
+      const connect = async () => {
+        const reachable = await testConnection();
         current();
         if (!active) return;
-        if (!reachable) { entityStore.markModelCatalogUnavailable(); return; }
+        if (!reachable) {
+          entityStore.markModelCatalogUnavailable();
+          retry = setTimeout(() => void start(), retryDelay);
+          retryDelay = Math.min(retryDelay * 2, 5000);
+          return;
+        }
         await entityStore.hydrate();
         current();
         if (!active) return;
@@ -786,13 +793,15 @@ function AppShell() {
           eventClient.start({ mode: "polling", onError: () => toast.error("Event history unavailable", "Reload current Runtime state before resuming.") });
           setConnected(true);
         });
-      }).catch(() => { /* Stale snapshots cannot publish into a replacement session. */ });
+      };
+      const start = () => connect().catch(() => { /* Stale snapshots cannot publish into a replacement session. */ });
+      void start();
     } else if (bootstrapStatus.state === "onboarding_required" && !setupDismissed) {
       setShowOnboarding(true);
       // Still attempt store hydration
       entityStore.hydrate().catch(() => {});
     }
-    return () => { active = false; };
+    return () => { active = false; clearTimeout(retry); };
   }, [bootstrapStatus.state, runtimeConfigVersion, setupDismissed]);
 
   // Poll for updates when connected

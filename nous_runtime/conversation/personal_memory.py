@@ -184,19 +184,38 @@ class PersonalMemory:
             if deleted.rowcount != 1:
                 raise ValueError("Memory is unavailable or has changed. Reload it.")
 
+    def _available(self, db: sqlite3.Connection, conversation_id: str) -> bool:
+        return (
+            self._enabled(db)
+            and not db.execute(
+                "SELECT 1 FROM temporary_memory_conversations WHERE conversation_id=?",
+                (conversation_id,),
+            ).fetchone()
+        )
+
+    def revisions_are_current(
+        self, conversation_id: str, revisions: tuple[tuple[str, int], ...]
+    ) -> bool:
+        with self.store._db() as db:
+            db.execute("BEGIN")
+            if not self._available(db, conversation_id):
+                return False
+            return all(
+                db.execute(
+                    "SELECT 1 FROM personal_memory WHERE id=? AND owner=? AND revision=?",
+                    (item_id, self.owner, revision),
+                ).fetchone()
+                is not None
+                for item_id, revision in revisions
+            )
+
     def recall(self, text: str, conversation_id: str) -> list[dict]:
         from nous_runtime.context.token_estimator import estimate_tokens
 
         words = _terms(text[:4_000])
         with self.store._db() as db:
             db.execute("BEGIN")
-            if (
-                not self._enabled(db)
-                or db.execute(
-                    "SELECT 1 FROM temporary_memory_conversations WHERE conversation_id=?",
-                    (conversation_id,),
-                ).fetchone()
-            ):
+            if not self._available(db, conversation_id):
                 return []
             items = self._items(db)
         ranked = []

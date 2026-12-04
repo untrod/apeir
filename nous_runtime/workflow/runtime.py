@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import replace
 import math
@@ -17,6 +18,7 @@ from nous_runtime.events.bus import RuntimeEventBus
 from nous_runtime.events.models import RunEvent
 from nous_runtime.events.stream import EventStream
 from nous_runtime.governance.operation_contracts import GovernanceApprovalRequired
+from nous_runtime.locking import LockTimeoutError
 from nous_runtime.workflow.compiler import WorkflowCompiler, WorkflowValidationError
 from nous_runtime.workflow.models import (
     StepType,
@@ -655,72 +657,109 @@ class WorkflowRuntime:
             }
             if data_binding is not None:
                 started["data_binding"] = data_binding
-            if not self.store.admit_step(
-                run.run_id, step.step_id, started, expected_attempts=previous_attempts
-            ):
-                return "cancelled", {}, ""
-            output = {}
-            status = "unknown"
-            received_result = False
-            with ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(
-                    handler,
-                    resolved_step,
-                    deepcopy(context) if data_binding is not None else context,
-                )
+            with ExitStack() as lease:
                 try:
-                    result = future.result(timeout=step.timeout_seconds)
-                    received_result = True
-                    from nous_runtime.core.redaction import redact_sensitive_data
-
-                    output = redact_sensitive_data(dict(result or {}))
-                    status, error = "completed", ""
-                except GovernanceApprovalRequired as exc:
-                    return self._record_step(
-                        run,
-                        step,
-                        binding,
-                        previous_attempts,
-                        snapshot,
-                        "waiting_approval",
-                        exc.workflow_output,
-                        str(exc),
-                        data_binding=data_binding,
+                    lease.enter_context(
+                        self.store.active_step_lock(run.run_id, step.step_id)
                     )
-                except FutureTimeout:
-                    error = f"step timed out after {step.timeout_seconds} seconds"
-                    if snapshot["side_effect_class"] in _PURE_EFFECTS:
-                        status = "failed"
-                except WorkflowOutcomeUnknown as exc:
-                    from nous_runtime.core.redaction import redact_sensitive_text
+                except LockTimeoutError:
+                    return (
+                        "unknown",
+                        {},
+                        "The original Workflow step handler is still active",
+                    )
+                if not self.store.admit_step(
+                    run.run_id,
+                    step.step_id,
+                    started,
+                    expected_attempts=previous_attempts,
+                ):
+                    return "cancelled", {}, ""
+                output = {}
+                status = "unknown"
+                received_result = False
+                executor = ThreadPoolExecutor(max_workers=1)
+                try:
+                    future = executor.submit(
+                        handler,
+                        resolved_step,
+                        deepcopy(context) if data_binding is not None else context,
+                    )
+                    handler_lease = lease.pop_all()
+                    future.add_done_callback(
+                        lambda _completed, lease=handler_lease: lease.close()
+                    )
+                    try:
+                        result = future.result(timeout=step.timeout_seconds)
+                        received_result = True
+                        from nous_runtime.core.redaction import redact_sensitive_data
 
-                    error = redact_sensitive_text(str(exc))
-                    status = "unknown"
-                except Exception as exc:
-                    from nous_runtime.core.redaction import redact_sensitive_text
-
-                    if received_result and step.data_bindings is not None:
+                        output = redact_sensitive_data(dict(result or {}))
+                        status, error = "completed", ""
+                    except GovernanceApprovalRequired as exc:
+                        return self._record_step(
+                            run,
+                            step,
+                            binding,
+                            previous_attempts,
+                            snapshot,
+                            "waiting_approval",
+                            exc.workflow_output,
+                            str(exc),
+                            data_binding=data_binding,
+                        )
+                    except FutureTimeout:
+                        future.cancel()
+                        timeout_error = (
+                            f"step timed out after {step.timeout_seconds} seconds"
+                        )
+                        pure = snapshot["side_effect_class"] in _PURE_EFFECTS
                         return self._record_step(
                             run,
                             step,
                             binding,
                             attempts,
                             snapshot,
-                            "failed"
-                            if snapshot["side_effect_class"] in _PURE_EFFECTS
-                            else "unknown",
+                            "failed" if pure else "unknown",
                             {},
-                            "Workflow result cannot be recorded; original output unavailable",
+                            timeout_error
+                            if pure
+                            else timeout_error + "; reconcile the original attempt",
                             data_binding=data_binding,
-                            data_validation_failed=True,
                         )
-                    error = redact_sensitive_text(str(exc))
-                    output = dict(getattr(exc, "workflow_output", {}) or {})
-                    if (
-                        snapshot["side_effect_class"] in _PURE_EFFECTS
-                        or policy.reconcile_started
-                    ):
-                        status = "failed"
+                    except WorkflowOutcomeUnknown as exc:
+                        from nous_runtime.core.redaction import redact_sensitive_text
+
+                        error = redact_sensitive_text(str(exc))
+                        status = "unknown"
+                    except Exception as exc:
+                        from nous_runtime.core.redaction import redact_sensitive_text
+
+                        if received_result and step.data_bindings is not None:
+                            return self._record_step(
+                                run,
+                                step,
+                                binding,
+                                attempts,
+                                snapshot,
+                                "failed"
+                                if snapshot["side_effect_class"] in _PURE_EFFECTS
+                                else "unknown",
+                                {},
+                                "Workflow result cannot be recorded; original output unavailable",
+                                data_binding=data_binding,
+                                data_validation_failed=True,
+                            )
+                        error = redact_sensitive_text(str(exc))
+                        output = dict(getattr(exc, "workflow_output", {}) or {})
+                        if (
+                            snapshot["side_effect_class"] in _PURE_EFFECTS
+                            or policy.reconcile_started
+                        ):
+                            status = "failed"
+                finally:
+                    # A running handler owns its lease until it actually exits.
+                    executor.shutdown(wait=False, cancel_futures=True)
             if status == "completed":
                 try:
                     self.compiler.validate_step_data(step, output, outputs=True)

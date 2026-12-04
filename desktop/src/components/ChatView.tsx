@@ -15,14 +15,14 @@ import { entityStore } from "../store";
 import { useMessages, useActiveTasks, useModelCatalogStatus, useModels, useNodes, useStoreHydrated, useRuntimeConfigVersion } from "../store";
 import type { RuntimeEventEnvelope, Conversation, Message as MessageType } from "../store";
 import {
-  approvalAction,
+  ApiError, approvalAction,
   captureRuntimeConnection,
   describeRuntimeFailure,
-  fetchConversation,
+  fetchConversation, fetchOriginalChat,
   fetchRunEvents,
   getConfig,
   runPrompt, savedMemoryRequest, type MemorySuggestion,
-  subscribeRunEvents,
+  subscribeRunEvents, submitWork,
 } from "../lib/api";
 import {
   RuntimeCard, TaskCard, ApprovalCard, VerificationCard, ArtifactCard, PlanCard,
@@ -34,19 +34,21 @@ import { toast } from "./Toast";
 import { runtimeActivityLabel, summarizeRuntimeActivity } from "../lib/runtimeActivity";
 import { measuredUsage } from "../lib/usageAccounting";
 import { ContextInspector } from "./ContextInspector";
+import { draftFingerprint, readOriginalRequest, rememberOriginalRequest, type OriginalRequest } from "../lib/chatContinuity";
 
 
 // Message Bubble
 
 
 function MessageBubble({
-  msg, onCardClick, onTraceClick, onContextClick, onActivityClick, locale = "en",
+  msg, onCardClick, onTraceClick, onContextClick, onActivityClick, onProposalClick, locale = "en",
 }: {
-  msg: { id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; providerId?: string; runtimeStatus?: string; cards?: RuntimeEventEnvelope[] };
+  msg: { id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; providerId?: string; runtimeStatus?: string; proposalId?: string; cards?: RuntimeEventEnvelope[] };
   onCardClick: (event: RuntimeEventEnvelope) => void;
   onTraceClick: (traceId: string) => void;
   onContextClick: (runId: string) => void;
   onActivityClick: (runId: string) => void;
+  onProposalClick?: (proposalId: string) => void;
   locale?: "en" | "zh";
 }) {
   const isUser = msg.role === "user";
@@ -84,6 +86,10 @@ function MessageBubble({
       }}>
         {isUser ? <span style={{ whiteSpace: "pre-wrap" }}>{msg.content}</span> : <Markdown content={msg.content} />}
       </div>
+
+      {msg.proposalId && onProposalClick && <button type="button" onClick={() => onProposalClick(msg.proposalId!)} style={{ ...btnSecondary, marginTop: space.sm }}>
+        {locale === "zh" ? "审查修改" : "Review changes"}
+      </button>}
 
       {msg.cards && msg.cards.length > 0 && (
         <div style={{ marginTop: space.sm, maxWidth: "82%", width: "100%" }}>
@@ -241,6 +247,9 @@ type ChatViewProps = {
   workspaceFile?: { path: string; sha256: string; controller?: string };
   readOnly?: boolean;
   onProposalCreated?: (proposalId: string) => void;
+  recoverOriginal?: boolean;
+  onOpenWork?: (runId: string) => void;
+  onWorkApproval?: (requestId: string) => void;
   onClearWorkspaceFile?: () => void;
   onOpenPanel?: (panel: "models" | "editor" | "workflow") => void;
 };
@@ -261,6 +270,7 @@ export function ChatView(props: ChatViewProps) {
 function ChatSession({
   conversationId, onConversationCreated, onCardClick, onTraceClick,
   workspaceFile, onDraftChange, readOnly = false, onClearWorkspaceFile, onProposalCreated, onOpenPanel, locale = "en",
+  recoverOriginal = false, onOpenWork, onWorkApproval,
 }: ChatViewProps) {
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
   // All state from EntityStore
@@ -273,9 +283,11 @@ function ChatSession({
   const hydrated = useStoreHydrated();
 
   const [localMessages, setLocalMessages] = useState<Array<{
-    id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; providerId?: string; runtimeStatus?: string; cards?: RuntimeEventEnvelope[];
+    id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; providerId?: string; runtimeStatus?: string; proposalId?: string; cards?: RuntimeEventEnvelope[];
   }>>([]);
   const [loading, setLoading] = useState(false);
+  const [historyCursor, setHistoryCursor] = useState<number | null>(null);
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [temporaryMemory, setTemporaryMemory] = useState(false);
   const [memorySuggestion, setMemorySuggestion] = useState<MemorySuggestion | null>(null);
   const [memoryBusy, setMemoryBusy] = useState(false);
@@ -287,6 +299,18 @@ function ChatSession({
   const [streaming, setStreaming] = useState(false);
   const [liveEvents, setLiveEvents] = useState<RuntimeEventEnvelope[]>([]);
   const [activeRunId, setActiveRunId] = useState("");
+  // Persist only the request handle and a draft fingerprint for this original tab.
+  const [chatStorageKey] = useState(() => recoverOriginal
+    ? JSON.stringify(["apeir.chat.original", getConfig().url, conversationId ?? "new"]) : undefined);
+  const workStorageKey = chatStorageKey && `${chatStorageKey}:work`;
+  const [pendingChat, setPendingChat] = useState(() => readOriginalRequest(chatStorageKey));
+  const [confirmedDraft, setConfirmedDraft] = useState<OriginalRequest>();
+  const [lookingUp, setLookingUp] = useState(false);
+  const [recoveryError, setRecoveryError] = useState("");
+  const [workResult, setWorkResult] = useState<{ id?: string; approvalId?: string; message: string }>();
+  const workSubmission = useRef<OriginalRequest | null>(null);
+  const workBusy = useRef(false);
+  const recoveryInFlight = useRef(false);
   const [eventConnection, setEventConnection] = useState<"connecting" | "live" | "reconnecting">("connecting");
   const [activityHistory, setActivityHistory] = useState<{ runId: string; events: RuntimeEventEnvelope[]; loading: boolean; error: boolean } | null>(null);
   const historyRequest = useRef(0);
@@ -343,7 +367,8 @@ function ChatSession({
     fetchConversation(conversationId)
       .then((conversation) => {
         if (cancelled || !currentView()) return;
-        const { messages: history, ...summary } = conversation;
+        const { messages: history, next_before_sequence, ...summary } = conversation;
+        setHistoryCursor(next_before_sequence ?? null);
         if (summary.temporary_memory) setTemporaryMemory(true);
         entityStore.upsertConversations([summary]);
         entityStore.upsertMessages(history || []);
@@ -362,13 +387,82 @@ function ChatSession({
     };
   }, [conversationId, currentView]);
 
+  async function loadEarlierMessages() {
+    if (!conversationId || !historyCursor || loadingHistory || !currentView()) return;
+    setLoadingHistory(true);
+    try {
+      const page = await fetchConversation(conversationId, historyCursor);
+      if (!currentView()) return;
+      followMessages.current = false;
+      entityStore.upsertMessages(page.messages || []);
+      setHistoryCursor(page.next_before_sequence ?? null);
+    } catch (error) {
+      if (currentView()) toast.error(t("Earlier messages could not be loaded", "无法加载更早的消息"), error instanceof Error ? error.message : undefined);
+    } finally {
+      if (currentView()) setLoadingHistory(false);
+    }
+  }
+
+  const terminalChat = useCallback((result: Awaited<ReturnType<typeof runPrompt>>, requestId: string, events: RuntimeEventEnvelope[]) => {
+    const failed = result.status === "failed" || result.status === "selected_input_rejected";
+    const content = failed ? describeRuntimeFailure(result.message || "", locale) : result.message || (locale === "zh" ? "运行已结束，未返回正文。" : "Runtime completed without a text response.");
+    const runId = result.run_id || requestId;
+    setLocalMessages(previous => [...previous.filter(item => item.id !== `a_${requestId}`), {
+      id: `a_${requestId}`, role: "assistant", content, timestamp: new Date().toISOString(),
+      traceId: result.trace_id, runId, modelId: result.model_id, providerId: result.provider_id, runtimeStatus: result.status,
+      proposalId: result.result?.proposal_id,
+      cards: events.filter(event => event.event_type.startsWith("approval.") || event.event_type.startsWith("artifact.") || event.event_type === "run.failed"),
+    }]);
+    if (!recoverOriginal && result.status === "waiting_approval" && result.result?.proposal_id) onProposalCreated?.(result.result.proposal_id);
+    if (result.conversation_id && result.conversation_id !== conversationId) onConversationCreated?.(result.conversation_id);
+  }, [locale, conversationId, onConversationCreated, recoverOriginal, onProposalCreated]);
+
+  const recoverChat = useCallback(async (original: OriginalRequest) => {
+    if (!currentView() || recoveryInFlight.current) return;
+    recoveryInFlight.current = true;
+    setLookingUp(true);
+    setRecoveryError("");
+    try {
+      const result = await fetchOriginalChat(original.id);
+      if (!currentView()) return;
+      setActiveRunId(result.run_id || original.id);
+      if (result.status === "pending") return;
+      terminalChat(result, original.id, []);
+      rememberOriginalRequest(chatStorageKey, null);
+      setPendingChat(null);
+      setConfirmedDraft(original);
+      if (result.conversation_id === conversationId && conversationId) {
+        const { messages: history, ...summary } = await fetchConversation(conversationId);
+        if (!currentView()) return;
+        entityStore.upsertConversations([summary]);
+        entityStore.upsertMessages(history || []);
+      }
+    } catch (error) {
+      if (!currentView()) return;
+      setRecoveryError(error instanceof ApiError && error.code === "NOUS_NOT_FOUND"
+        ? (locale === "zh" ? "原始请求尚未被确认。可再次查询，或明确重试同一份草稿。" : "The original request is unconfirmed. Check again or explicitly retry the same draft.")
+        : (locale === "zh" ? "暂时无法查询原始请求。" : "Could not read the original request yet."));
+    } finally {
+      recoveryInFlight.current = false;
+      if (currentView()) setLookingUp(false);
+    }
+  }, [chatStorageKey, conversationId, currentView, locale, terminalChat]);
+
+  // On a fresh mount reattach through a read. A transport failure never causes an automatic POST.
+  const didRecover = useRef(false);
+  useEffect(() => {
+    if (didRecover.current || !pendingChat) return;
+    didRecover.current = true;
+    void recoverChat(pendingChat);
+  }, [pendingChat, recoverChat]);
+
   // Merge store messages with local ephemeral messages
   const persistedReplyRuns = new Set(messages.filter(message => message.role === "assistant").map(message => message.run_id));
   const allMessages = [
     ...messages.map((m) => ({
       id: m.id, role: m.role, content: m.content,
       timestamp: m.created_at, traceId: m.trace_id,
-      modelId: m.model_id, providerId: m.provider_id, runtimeStatus: m.runtime_status, runId: m.run_id, cards: m.cards,
+      modelId: m.model_id, providerId: m.provider_id, runtimeStatus: m.runtime_status, runId: m.run_id, proposalId: m.proposal_id, cards: m.cards,
     })),
     ...localMessages.filter(message => message.role !== "assistant" || !message.runId || !persistedReplyRuns.has(message.runId)),
   ].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
@@ -386,27 +480,43 @@ function ChatSession({
 
 
   const handleSend = useCallback(async (text: string, attachments: ComposerAttachment[], constraints: ComposerConstraints) => {
-    if (!currentView()) return;
+    if (!currentView()) return false;
     const unsupported = attachments.length > 0 ? CHAT_ATTACHMENTS_UNAVAILABLE
       : constraints.node_id || (constraints.privacy_level && constraints.privacy_level !== "standard") || constraints.budget_limit_usd !== undefined
         ? CHAT_CONSTRAINTS_UNAVAILABLE : "";
     if (unsupported) {
       setLocalMessages(prev => [...prev, { id: `e_${Date.now()}`, role: "system", content: unsupported, timestamp: new Date().toISOString() }]);
-      return;
+      return false;
     }
     if (workspaceFile?.controller && workspaceFile.controller !== getConfig().url) {
       setLocalMessages(prev => [...prev, { id: `e_${Date.now()}`, role: "system", content: "Controller changed; remove the original file reference before continuing.", timestamp: new Date().toISOString() }]);
-      return;
+      return false;
+    }
+    const refs = workspaceFile ? [{ path: workspaceFile.path, sha256: workspaceFile.sha256 }] : undefined;
+    const mode = readOnly ? "read_only" : constraints.agent_mode || "agent";
+    const binding = recoverOriginal ? await draftFingerprint(JSON.stringify([text, constraints.model_id, conversationId, mode, refs, temporaryMemory])) : undefined;
+    const fingerprint = recoverOriginal ? await draftFingerprint(text) : undefined;
+    if (!currentView()) return false;
+    if (pendingChat && (!binding || binding !== pendingChat.binding)) {
+      setRecoveryError(locale === "zh" ? "请先查询原请求，或按原草稿、模型和文件引用重试。" : "Check the original request or retry with its original draft, model and file reference.");
+      return false;
     }
     if (abortRef.current && !abortRef.current.signal.aborted) recordStoppedWait(activeRunId);
     followMessages.current = true;
-    const userMsg = { id: `u_${Date.now()}`, role: "user", content: text, timestamp: new Date().toISOString() };
-    setLocalMessages((prev) => [...prev, userMsg]);
+    const original = pendingChat ?? { id: crypto.randomUUID(), fingerprint, binding };
+    const requestId = original.id;
+    if (recoverOriginal) {
+      didRecover.current = true;
+      rememberOriginalRequest(chatStorageKey, original);
+      setPendingChat(original);
+      setRecoveryError("");
+    }
+    const userMsg = { id: `u_${requestId}`, role: "user", content: text, timestamp: new Date().toISOString() };
+    setLocalMessages(prev => [...prev.filter(item => item.id !== userMsg.id), userMsg]);
     setLoading(true);
     setStreaming(true);
     setLiveEvents([]);
     setEventConnection("connecting");
-    const requestId = crypto.randomUUID();
     setActiveRunId(requestId);
 
     abortRef.current?.abort();
@@ -416,89 +526,126 @@ function ChatSession({
     const isCurrent = () => currentView() && abortRef.current === controller && !controller.signal.aborted;
     const appendEvent = (event: RuntimeEventEnvelope) => {
       if (!isCurrent()) return;
-      setLiveEvents((current) => {
-        if (current.some((item) => item.event_id === event.event_id)) return current;
+      setLiveEvents(current => {
+        if (current.some(item => item.event_id === event.event_id)) return current;
         return [...current, event].sort((a, b) => a.sequence - b.sequence).slice(-80);
       });
     };
-    const subscription = subscribeRunEvents(
-      requestId,
-      (event) => appendEvent(event as RuntimeEventEnvelope),
-      { intervalMs: 500, onStatus: status => { if (isCurrent()) setEventConnection(status); } },
-    );
+    const subscription = subscribeRunEvents(requestId, event => appendEvent(event as RuntimeEventEnvelope), {
+      intervalMs: 500, onStatus: status => { if (isCurrent()) setEventConnection(status); },
+    });
     subscriptionRef.current = subscription;
 
     try {
-      const result = await runPrompt(
-        text,
-        constraints.model_id,
-        conversationId,
-        readOnly ? "read_only" : constraints.agent_mode || "agent",
-        controller.signal,
-        requestId,
-        workspaceFile ? [{ path: workspaceFile.path, sha256: workspaceFile.sha256 }] : undefined,
-        ...(temporaryMemory ? [true] as const : []),
-      );
-      if (!isCurrent()) return;
+      const result = await runPrompt(text, constraints.model_id, conversationId, mode,
+        controller.signal, requestId, refs, ...(temporaryMemory ? [true] as const : []));
+      if (!isCurrent()) return false;
+      if (result.status === "pending") return false;
       if (result.status === "memory_suggestion" && result.data?.memory_suggestion) {
+        if (recoverOriginal) {
+          rememberOriginalRequest(chatStorageKey, null);
+          setPendingChat(null);
+        }
         setLocalMessages(prev => prev.filter(item => item.id !== userMsg.id));
         setActiveRunId("");
         setMemoryNotice("");
         setMemorySuggestion(result.data.memory_suggestion);
-        return;
+        return true;
       }
-      const failed = result.status === "failed" || result.status === "selected_input_rejected";
-      const content = failed ? describeRuntimeFailure(result.message || "", locale) : result.message || (locale === "zh" ? "运行已结束，未返回正文。" : "Runtime completed without a text response.");
-      const traceId = result?.trace_id;
-      const runId = result?.run_id || requestId;
       let terminalEvents: RuntimeEventEnvelope[] = [];
       try {
         const page = await fetchRunEvents(requestId, 0);
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         terminalEvents = page.events as RuntimeEventEnvelope[];
         terminalEvents.forEach(appendEvent);
       } catch {
         // The response remains authoritative if telemetry replay is unavailable.
       }
-
-      if (!isCurrent()) return;
-      const asstMsg = {
-        id: `a_${Date.now()}`, role: "assistant", content,
-        timestamp: new Date().toISOString(), traceId, runId,
-        modelId: result.model_id,
-        providerId: result.provider_id,
-        runtimeStatus: result.status,
-        cards: terminalEvents.filter((event) =>
-          event.event_type.startsWith("approval.")
-          || event.event_type.startsWith("artifact.")
-          || event.event_type === "run.failed",
-        ),
-      };
-      setLocalMessages((prev) => [...prev, asstMsg]);
-      if (result.status === "waiting_approval" && result.result?.proposal_id) onProposalCreated?.(result.result.proposal_id);
-      if (result.conversation_id && result.conversation_id !== conversationId) {
-        onConversationCreated?.(result.conversation_id);
+      if (!isCurrent()) return false;
+      terminalChat(result, requestId, terminalEvents);
+      if (recoverOriginal) {
+        rememberOriginalRequest(chatStorageKey, null);
+        setPendingChat(null);
       }
-    } catch (err: any) {
-      if (!isCurrent() || err?.name === "AbortError") return;
-      setLocalMessages((prev) => [...prev, {
+      return result.status !== "selected_input_rejected";
+    } catch (err: unknown) {
+      if (!isCurrent() || (err instanceof Error && err.name === "AbortError")) return false;
+      if (recoverOriginal && err instanceof ApiError && ["NOUS_UNAUTHENTICATED", "NOUS_FORBIDDEN", "NOUS_UNAUTHORIZED"].includes(err.code)) {
+        rememberOriginalRequest(chatStorageKey, null);
+        setPendingChat(null);
+      }
+      setLocalMessages(prev => [...prev, {
         id: `e_${Date.now()}`, role: "system",
         content: (locale === "zh" ? "请求失败 · " : "Error: ") + describeRuntimeFailure(err instanceof Error ? err.message : "", locale),
-        runId: requestId,
-        timestamp: new Date().toISOString(),
+        runId: requestId, timestamp: new Date().toISOString(),
       }]);
+      return false;
     } finally {
       subscription.close();
       if (subscriptionRef.current === subscription) subscriptionRef.current = null;
       if (abortRef.current === controller) {
         abortRef.current = null;
-        if (currentView()) {
-          setLoading(false);
-          setStreaming(false);
-        }
+        if (currentView()) { setLoading(false); setStreaming(false); }
       }
     }
-  }, [conversationId, onConversationCreated, workspaceFile, readOnly, onProposalCreated, currentView, activeRunId, recordStoppedWait, locale, temporaryMemory]);
+  }, [conversationId, workspaceFile, readOnly, currentView, activeRunId, recordStoppedWait, locale, temporaryMemory, recoverOriginal, pendingChat, chatStorageKey, terminalChat]);
+
+  async function handleRunWork(text: string, constraints: ComposerConstraints) {
+    if (!currentView() || loading || workBusy.current || constraints.agent_mode === "chat") return false;
+    if (pendingChat) {
+      setWorkResult({ message: t("Check the original Chat request before starting Work.", "请先查询原始对话请求，再启动任务。") });
+      return false;
+    }
+    if (workspaceFile) {
+      setWorkResult({ message: t("Remove the selected file reference to start Work. Work uses its own governed workspace tools.", "请先移除所选文件引用。任务通过各自受治理的工作区工具读取文件。") });
+      return false;
+    }
+    workBusy.current = true;
+    setLoading(true);
+    try {
+      const payload = {
+        objective: text, preferred_model: constraints.model_id,
+        read_only: readOnly || constraints.agent_mode === "read_only",
+        conversation_id: conversationId,
+      };
+      const fingerprint = await draftFingerprint(JSON.stringify(payload));
+      if (!currentView()) return false;
+      const remembered = workSubmission.current ?? readOriginalRequest(workStorageKey);
+      if (remembered && (!fingerprint || remembered.fingerprint !== fingerprint)) {
+        setWorkResult({ message: t("An original Work request is unconfirmed. Return to its draft to continue it.", "有一个原始任务尚未确认，请恢复原草稿以继续。") });
+        return false;
+      }
+      const original = remembered ?? { id: crypto.randomUUID(), fingerprint };
+      workSubmission.current = original;
+      rememberOriginalRequest(workStorageKey, original);
+      const result = await submitWork({ ...payload, idempotency_key: original.id });
+      if (!currentView()) return false;
+      if (typeof result.work?.run_id !== "string" || !result.work.run_id) throw new Error(t("Runtime did not return an original Work ID.", "运行时没有返回原始任务编号。"));
+      workSubmission.current = null;
+      rememberOriginalRequest(workStorageKey, null);
+      setWorkResult({ id: result.work.run_id, message: t("Work submitted.", "任务已提交。") });
+      return true;
+    } catch (error) {
+      if (!currentView()) return false;
+      const message = error instanceof Error ? error.message : "";
+      const approvalId = error instanceof ApiError && error.code === "NOUS_APPROVAL_REQUIRED" && typeof error.details?.approval_request_id === "string"
+        ? error.details.approval_request_id : undefined;
+      if (error instanceof ApiError && ["NOUS_INVALID_REQUEST", "NOUS_UNAUTHENTICATED", "NOUS_UNAUTHORIZED", "NOUS_FORBIDDEN"].includes(error.code)) {
+        workSubmission.current = null;
+        rememberOriginalRequest(workStorageKey, null);
+      }
+      setWorkResult({
+        approvalId,
+        message: approvalId
+          ? t("Review the approval. Then choose Run as Work again to continue the same request.", "请审查审批请求，然后再次选择「作为任务执行」来继续同一请求。")
+          : message || t("Work submission was not confirmed.", "任务提交尚未确认。"),
+      });
+      return false;
+    } finally {
+      workBusy.current = false;
+      if (currentView()) setLoading(false);
+    }
+  }
 
   async function saveSuggestedMemory() {
     if (!currentView() || !memorySuggestion || memoryBusy) return;
@@ -555,6 +702,9 @@ function ChatSession({
 
       {/* Messages */}
       <div ref={messagesRef} aria-label={t("Conversation messages", "对话消息")} onScroll={event => { const box = event.currentTarget; followMessages.current = box.scrollHeight - box.scrollTop - box.clientHeight < 48; }} style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: `${space.xl} ${space.xl} 0` }}>
+        {historyCursor !== null && <button type="button" style={btnSecondary} disabled={loadingHistory} onClick={() => void loadEarlierMessages()}>
+          {loadingHistory ? t("Loading earlier messages…", "正在加载更早的消息…") : t("Load earlier messages", "加载更早的消息")}
+        </button>}
         {!hydrated && !readOnly ? (
           <div style={{ padding: space.xl, color: colors.textTertiary, fontSize: typo.sm }}>
             {t("Loading conversation…", "正在加载对话…")}
@@ -571,7 +721,7 @@ function ChatSession({
           </div>
         ) : (
           allMessages.map((msg) => (
-            <MessageBubble key={msg.id} msg={msg} onCardClick={onCardClick} onTraceClick={onTraceClick} onContextClick={inspectContext} onActivityClick={inspectActivity} locale={locale} />
+            <MessageBubble key={msg.id} msg={msg} onCardClick={onCardClick} onTraceClick={onTraceClick} onContextClick={inspectContext} onActivityClick={inspectActivity} onProposalClick={recoverOriginal ? onProposalCreated : undefined} locale={locale} />
           ))
         )}
 
@@ -608,11 +758,22 @@ function ChatSession({
         <button style={btnSecondary} disabled={memoryBusy} onClick={() => { setMemorySuggestion(null); setMemoryNotice(""); }}>{t("Discard", "放弃")}</button>
       </section>}
       {memoryNotice && <p role="status" style={{ paddingInline: space.md }}>{memoryNotice}</p>}
+      {pendingChat && !loading && <div style={{ paddingInline: space.md }}>
+        <p role="status">{recoveryError || t("The original response is unconfirmed.", "原始回复尚未确认。")}</p>
+        <button type="button" style={btnSecondary} disabled={lookingUp} onClick={() => void recoverChat(pendingChat)}>{t("Check original response", "查询原始回复")}</button>
+      </div>}
+      {workResult && <div style={{ paddingInline: space.md }}>
+        <p role="status">{workResult.message}</p>
+        {workResult.id && <button type="button" style={btnSecondary} onClick={() => onOpenWork?.(workResult.id!)}>{t("Open original Work", "打开原始任务")}</button>}
+        {workResult.approvalId && <button type="button" style={btnSecondary} onClick={() => onWorkApproval?.(workResult.approvalId!)}>{t("Review Work approval", "审查任务审批")}</button>}
+      </div>}
       {/* Composer */}
       <Composer
         locale={locale}
         onDraftChange={setComposerDraft}
         onSend={handleSend}
+        onRunWork={onOpenWork ? handleRunWork : undefined}
+        confirmedDraft={confirmedDraft}
         onStop={handleStop}
         disabled={(loading && !streaming) || !!memorySuggestion}
         streaming={streaming}

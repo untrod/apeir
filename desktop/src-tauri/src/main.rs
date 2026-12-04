@@ -654,12 +654,12 @@ fn start_runtime_api_inner(manager: &RuntimeManager) -> Result<String, String> {
             return Ok(token);
         }
         return Err(
-            "A different APEIR Runtime owns this port and rejected the local session. Stop that Runtime or change the configured port, then retry.".to_string(),
+            "A different APEIR Runtime owns this port and rejected the local session. Stop that Runtime, then retry.".to_string(),
         );
     }
     if connect_runtime(&host, port, Duration::from_millis(300)).is_some() {
         return Err(format!(
-            "Port {port} is already used by another application. Change runtime_port in the desktop Runtime configuration."
+            "Port {port} is already used by another application. Close the application using this port, then retry."
         ));
     }
 
@@ -827,17 +827,16 @@ fn terminate_managed_child(child: &mut Child) -> Result<(), String> {
 }
 fn stop_runtime_api_inner(manager: &RuntimeManager) -> Result<(), String> {
     let runtime_result = match manager.child.lock() {
-        Ok(mut guard) => {
-            if let Some(mut child) = guard.take() {
-                terminate_managed_child(&mut child)
-            } else {
-                Ok(())
-            }
-        }
+        Ok(mut guard) => match guard.as_mut() {
+            Some(child) => terminate_managed_child(child).map(|()| {
+                guard.take();
+                let _ = fs::remove_file(session_token_path());
+            }),
+            None => Ok(()),
+        },
         Err(_) => Err("Runtime process manager is unavailable.".to_string()),
     };
     let kernel_result = stop_nousd_inner(manager);
-    let _ = fs::remove_file(session_token_path());
 
     match (runtime_result, kernel_result) {
         (Ok(()), Ok(())) => Ok(()),
@@ -1154,36 +1153,13 @@ fn open_safe_target(target: String) -> Result<String, String> {
     if value.is_empty() || value.chars().any(char::is_control) {
         return Err("The link target is invalid.".to_string());
     }
-    let lower = value.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") {
-        opener::open(value).map_err(|error| format!("Could not open the web link: {error}"))?;
-        return Ok("external-browser".to_string());
+    let url = tauri::Url::parse(value)
+        .map_err(|_| "Open workspace files from Project Files.".to_string())?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err("Only web links can be opened from messages.".to_string());
     }
-    if lower.starts_with("data:")
-        || lower.starts_with("blob:")
-        || lower.starts_with("javascript:")
-        || lower.starts_with("file:")
-    {
-        return Err("WebView download and executable link schemes are blocked.".to_string());
-    }
-    let root =
-        configured_workspace_path().ok_or_else(|| "No workspace is configured.".to_string())?;
-    let requested = PathBuf::from(value);
-    let candidate = if requested.is_absolute() {
-        requested
-    } else {
-        root.join(requested)
-    };
-    let root = fs::canonicalize(root)
-        .map_err(|error| format!("Could not resolve the workspace: {error}"))?;
-    let candidate = fs::canonicalize(candidate)
-        .map_err(|_| "The workspace file does not exist.".to_string())?;
-    if !candidate.starts_with(&root) || !candidate.is_file() {
-        return Err("Only existing files inside the active workspace can be opened.".to_string());
-    }
-    opener::open(&candidate)
-        .map_err(|error| format!("Could not open the workspace file: {error}"))?;
-    Ok(candidate.to_string_lossy().to_string())
+    opener::open(url.as_str()).map_err(|error| format!("Could not open the web link: {error}"))?;
+    Ok("external-browser".to_string())
 }
 
 #[tauri::command]

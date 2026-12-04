@@ -378,14 +378,26 @@ class AutomationConsumer:
                 and (include_simulation or binding["adapter"] != ADAPTER)
                 and binding["trigger"] == "schedule"
                 and datetime.fromisoformat(binding["due_at"]) <= now
-                and not self.store.automation_history(binding["id"], limit=1)
             ),
             key=lambda b: b["due_at"],
         )
-        results = [
-            self.trigger(b["id"], "due:" + b["due_at"], _tick_at=now)
-            for b in due[:limit]
-        ]
+        results = []
+        for binding in due:
+            if len(results) >= limit:
+                break
+            trigger_key = "due:" + binding["due_at"]
+            history = self.store.automation_history(binding["id"], limit=1)
+            if history:
+                original = history[0]["run"]
+                if (
+                    history[0]["trigger_key"] != trigger_key
+                    or original["state"] != WorkflowState.PENDING.value
+                    or original["cancellation_requested"]
+                ):
+                    continue
+            # A stopped timer may have committed the original claim without
+            # starting it. The same key recovers that run under its existing lock.
+            results.append(self.trigger(binding["id"], trigger_key, _tick_at=now))
         for binding in sorted(bindings, key=lambda value: value["id"]):
             if len(results) >= limit:
                 break
@@ -501,16 +513,19 @@ class AutomationConsumer:
                 self.before_consume()
             runtime = WorkflowRuntime(str(self.root))
             run = self.store.automation_run(automation_id, run_id)
-            if phase != "reconcile":
-                if run.state is WorkflowState.PENDING:
-                    runtime.start(
-                        run.workflow_id,
-                        run.workflow_version,
-                        run.inputs,
-                        idempotency_key=run.idempotency_key,
-                    )
-                else:
-                    runtime.resume(run_id)
+            if run.state is WorkflowState.PENDING and (
+                phase == "resume"
+                or phase == "start"
+                and self.store.get_automation(automation_id)["enabled"]
+            ):
+                runtime.start(
+                    run.workflow_id,
+                    run.workflow_version,
+                    run.inputs,
+                    idempotency_key=run.idempotency_key,
+                )
+            elif phase == "resume":
+                runtime.resume(run_id)
             return self._projection(automation_id, run_id)
         from nous_runtime.reality.preview import create_automation_simulation_components
 

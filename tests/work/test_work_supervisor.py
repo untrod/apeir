@@ -191,11 +191,15 @@ def _assert_recovery_options(snapshot, deliberator):
         "preferred_model": "model-a",
         "read_only": True,
         "max_iterations": 7,
+        "conversation_binding": snapshot.execution_options["conversation_binding"],
     }
+    assert snapshot.execution_options["conversation_binding"]["owner_id"] == "local"
     return _components(deliberator)
 
 
-def test_supervisor_rejects_two_workers_for_same_run(tmp_path):
+def test_same_run_has_one_execution_owner_across_supervisors_and_harness(tmp_path):
+    from nous_runtime.work import WorkHarness
+
     entered = threading.Event()
     release = threading.Event()
 
@@ -208,14 +212,87 @@ def test_supervisor_rejects_two_workers_for_same_run(tmp_path):
         tmp_path,
         component_factory=lambda _root, _snapshot: _components(deliberate),
     )
+    contenders = []
+    restarted = WorkSupervisor(
+        tmp_path,
+        component_factory=lambda _root, _snapshot: _components(contenders.append),
+    )
     try:
         created = supervisor.start("Keep one owner for this run")
         assert entered.wait(5)
         with pytest.raises(WorkAlreadyRunning):
             supervisor.resume(created.run_id)
+        with pytest.raises(WorkAlreadyRunning):
+            restarted.resume(created.run_id)
+        with pytest.raises(WorkAlreadyRunning):
+            WorkHarness(tmp_path).resume(created.run_id, deliberator=contenders.append)
+        assert restarted.attach(created.run_id)["supervisor"]["active"]
+        assert restarted.recovery_candidates() == []
+        assert contenders == []
     finally:
         release.set()
         supervisor.wait(created.run_id, timeout=5)
+        supervisor.close()
+        restarted.close()
+
+
+@pytest.mark.parametrize(
+    "tool_result",
+    [{"ok": True, "receipt": "original"}, {"ok": False, "state": "UNKNOWN"}],
+)
+def test_pause_during_tool_retains_original_observation(tool_result, tmp_path):
+    from nous_runtime.work import WorkHarness
+
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    class Tool:
+        def specifications(self):
+            return ({"function": {"name": "sample_action"}},)
+
+        def execute(self, name, arguments):
+            entered.set()
+            assert release.wait(5)
+            return tool_result
+
+    def deliberate(context):
+        calls.append(context.run_id)
+        return WorkDecision(
+            DecisionStatus.CONTINUE, "Sample action", tool_name="sample_action"
+        )
+
+    supervisor = WorkSupervisor(
+        tmp_path,
+        component_factory=lambda _root, _snapshot: WorkExecutionComponents(
+            tools=Tool(),
+            deliberator=deliberate,
+            verifier=None,
+        ),
+    )
+    try:
+        original = supervisor.start("Count samples")
+        assert entered.wait(5)
+        paused = WorkHarness(tmp_path).pause(original.run_id, reason="user paused")
+        assert paused.state is RunState.PAUSED
+        release.set()
+        settled = supervisor.wait(original.run_id, timeout=5)
+        assert calls == [original.run_id]
+        assert settled.state is RunState.PAUSED
+        assert settled.reanalysis_reason == "user paused"
+        assert settled.observations[-1]["tool"] == "sample_action"
+        assert settled.observations[-1]["ok"] is tool_result["ok"]
+        if tool_result["ok"]:
+            assert not settled.pending_action
+            assert settled.observations[-1]["result"]["receipt"] == "original"
+        else:
+            assert settled.pending_action == paused.pending_action
+            supervisor.resume(original.run_id)
+            recovered = supervisor.wait(original.run_id, timeout=5)
+            assert recovered.state is RunState.RECOVERY_REQUIRED
+            assert calls == [original.run_id]
+    finally:
+        release.set()
         supervisor.close()
 
 

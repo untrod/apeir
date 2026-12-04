@@ -24,7 +24,11 @@ export function StudioChat({ locale, inspect, open, navigation, onDraftChange }:
     {message && <p role="status">{message}</p>}
     <div className="studio-chat-body">
       {history && <SessionBar activeId={conversation} onSelect={id => { if (id === conversation) { setHistory(false); return; } if (dirty) { setMessage(t("Send or clear the current draft before switching conversations.", "请先发送或清空当前草稿，再切换会话。")); return; } setMessage(""); setConversation(id); setWorkspaceFile(undefined); setHistory(false); }} onNew={newConversation} collapsed={false} onToggleCollapse={() => setHistory(false)} locale={locale} showHeader={false} />}
-      <div className="studio-chat-content"><ChatView workspaceFile={workspaceFile} onClearWorkspaceFile={() => setWorkspaceFile(undefined)} onDraftChange={protect} key={generation} locale={locale} conversationId={conversation} onConversationCreated={setConversation} onOpenPanel={open} onCardClick={event => {
+      <div className="studio-chat-content"><ChatView workspaceFile={workspaceFile} onClearWorkspaceFile={() => setWorkspaceFile(undefined)} onDraftChange={protect} key={generation} locale={locale} conversationId={conversation} onConversationCreated={setConversation} onOpenPanel={open} recoverOriginal
+        onProposalCreated={proposalId => open("editor", { requestId: crypto.randomUUID(), proposalId })}
+        onOpenWork={taskId => inspect({ kind: "work", runId: taskId })}
+        onWorkApproval={requestId => inspect({ kind: "approval", requestId })}
+        onCardClick={event => {
         const data = event.payload || {};
         if (data.task_id) inspect({ kind: "task", taskId: String(data.task_id) });
         else if (data.trace_id) inspect({ kind: "trace", traceId: String(data.trace_id) });

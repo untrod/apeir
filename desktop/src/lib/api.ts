@@ -372,12 +372,32 @@ export function savedMemoryRequest<T>(action?: Record<string, unknown>) {
 
 // Chat / Runtime
 export const fetchConversations = () =>
-  api<{ conversations: Conversation[] }>("/api/v1/conversations");
+  api<{ conversations: Conversation[] }>("/api/v1/conversations", { credentials: "omit" });
 
-export const fetchConversation = (conversationId: string) =>
-  api<Conversation & { messages: Message[] }>(
-    `/api/v1/conversations/${encodeURIComponent(conversationId)}`,
+export const fetchConversation = (conversationId: string, beforeSequence?: number) =>
+  api<Conversation & { messages: Message[]; next_before_sequence?: number | null }>(
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}${beforeSequence ? `?before_sequence=${beforeSequence}` : ""}`,
+    { credentials: "omit" },
   );
+
+type ChatResult = {
+  conversation_id: string;
+  message: string;
+  status: string;
+  trace_id?: string;
+  run_id?: string;
+  model_id?: string;
+  provider_id?: string;
+  task_promoted?: boolean;
+  result?: { proposal_id?: string; approval_request_id?: string };
+  data?: { result?: { proposal_id?: string; approval_request_id?: string }; memory_suggestion?: MemorySuggestion };
+};
+
+export async function fetchOriginalChat(requestId: string, signal?: AbortSignal) {
+  const response = await api<ChatResult>(`/api/v1/chat/requests/${encodeURIComponent(requestId)}`, { credentials: "omit", signal });
+  if (response.data?.result) response.result = response.data.result;
+  return response;
+}
 
 export const runPrompt = async (
   text: string,
@@ -389,18 +409,7 @@ export const runPrompt = async (
   workspaceFileRefs?: readonly { path: string; sha256: string }[],
   temporaryMemory = false,
 ) => {
-  const response = await api<{
-    conversation_id: string;
-    message: string;
-    status: string;
-    trace_id?: string;
-    run_id?: string;
-    model_id?: string;
-    provider_id?: string;
-    task_promoted?: boolean;
-    result?: { proposal_id?: string; approval_request_id?: string };
-    data?: { result?: { proposal_id?: string; approval_request_id?: string }; memory_suggestion?: MemorySuggestion };
-  }>(
+  const response = await api<ChatResult>(
     "/api/v1/chat",
     {
       credentials: "omit",
@@ -563,10 +572,12 @@ export const submitWork = (data: {
   preferred_model?: string;
   read_only?: boolean;
   max_iterations?: number;
-}) => api("/api/v1/work", { credentials: "omit", method: "POST", body: JSON.stringify(data) });
+  conversation_id?: string;
+  idempotency_key?: string;
+}) => api<{ work: { run_id: string }; supervisor: unknown }>("/api/v1/work", { credentials: "omit", method: "POST", body: JSON.stringify(data) });
 
 export const inspectWork = (runId: string) =>
-  api(`/api/v1/work/${encodeURIComponent(runId)}`);
+  api<{ work: Record<string, unknown> }>(`/api/v1/work/${encodeURIComponent(runId)}`);
 
 export const fetchArtifact = (artifactId: string) =>
   api<Record<string, unknown>>(`/api/v1/artifacts?${new URLSearchParams({ artifact_id: artifactId })}`);

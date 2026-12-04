@@ -27,6 +27,7 @@ export function WorkspaceProposals({ drafts = [], disabled = false, onApplied, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
+  const review = useRef<HTMLDivElement>(null);
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   const refresh = useCallback(async () => {
     assertConnection();
@@ -47,6 +48,10 @@ export function WorkspaceProposals({ drafts = [], disabled = false, onApplied, o
     }).catch(cause => { if (active) setError(errorMessage(cause, "Original model proposal is unavailable.")); });
     return () => { active = false; };
   }, [focusProposalId, refresh, assertConnection]);
+
+  useEffect(() => {
+    if (focusProposalId && selected?.proposal_id === focusProposalId) review.current?.scrollIntoView?.({ block: "nearest" });
+  }, [focusProposalId, selected?.proposal_id]);
 
   const inspect = async (record: WorkspaceProposal) => {
     if (busy) return;
@@ -102,7 +107,7 @@ export function WorkspaceProposals({ drafts = [], disabled = false, onApplied, o
     {error && <p role="alert">{error}</p>}
     {!records.length && !error && <p>No persisted proposals.</p>}
     <div className="developer-activity">{records.map(record => <button key={record.proposal_id} style={btnSecondary} disabled={busy} onClick={() => void inspect(record)}>{record.proposal_id} · {record.state}</button>)}</div>
-    {selected && <div>
+    {selected && <div ref={review}>
       <p>{selected.proposal_id} · {selected.state} · Workflow {selected.workflow_state}</p>
       <p>Scope: {selected.execution_scope} · Kernel traversed: {String(selected.kernel_traversed)} · File verification: {selected.verification.verdict || "UNKNOWN"}</p>
       {selected.error && <p role="alert">{selected.error}</p>}

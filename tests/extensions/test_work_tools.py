@@ -6,9 +6,10 @@ import json
 import pytest
 from typer.testing import CliRunner
 
+from compat.nki_client import NKIError
 from nous_runtime.extensions.admission import ExtensionAdmissionService
 from nous_runtime.extensions.cli import extension_app
-from nous_runtime.extensions.executor import UnifiedExtensionExecutor
+from nous_runtime.extensions.executor import EXECUTION_DENIED, UnifiedExtensionExecutor
 from nous_runtime.extensions.permissions import ExtensionPermissionService
 from nous_runtime.extensions.registry import ExtensionRegistry
 from nous_runtime.extensions.work_tools import (
@@ -119,6 +120,78 @@ def test_original_work_key_receipt_and_no_repeated_effect(package):
     assert first["verification"] == "unverified_executor_report"
     assert second["ok"] is False and second["recovery_required"]
     assert len(adapter.calls) == 1
+
+
+def test_kernel_refusal_takes_the_original_work_out_of_effect_recovery(package):
+    harness, snapshot, _, catalog, tool, arguments = setup(package)
+    snapshot.pending_action = {}
+    harness.persist_progress(snapshot, "work.progress", {"action": {}})
+    _, registry, _, kernel, adapter, _ = package
+
+    async def deny(*args, **kwargs):
+        raise NKIError(EXECUTION_DENIED, "Operation is outside scope")
+
+    kernel.authorize_extension_execution = deny
+    decisions = iter(
+        (
+            WorkDecision(
+                DecisionStatus.CONTINUE,
+                "Load extension schemas",
+                tool_name="catalog_expand",
+                tool_arguments={"category": "extension"},
+            ),
+            WorkDecision(
+                DecisionStatus.CONTINUE,
+                "Invoke once",
+                tool_name=tool,
+                tool_arguments=arguments,
+            ),
+            WorkDecision(DecisionStatus.BLOCKED, "Review the extension permission"),
+        )
+    )
+    result = harness.run(
+        snapshot.run_id, deliberator=lambda _: next(decisions), tools=catalog
+    )
+    assert result.state is RunState.BLOCKED
+    assert not result.pending_action
+    refusal = result.observations[-1]["result"]
+    assert refusal["state"] == "DENIED" and not refusal["recovery_required"]
+    claims = list(registry.objects.glob("*/executions/claims/*.json"))
+    assert len(claims) == 1
+    assert json.loads(claims[0].read_text())["state"] == "refused_before_dispatch"
+    assert not list(registry.objects.glob("*/executions/extension-execution-*.json"))
+    assert not adapter.calls
+
+
+def test_kernel_refusal_cannot_supersede_a_previous_dispatch_claim(package):
+    _, _, _, catalog, tool, arguments = setup(package)
+    _, _, _, kernel, adapter, _ = package
+    assert catalog.execute(tool, arguments)["ok"] is True
+
+    async def deny(*args, **kwargs):
+        raise NKIError(EXECUTION_DENIED, "Authorization was revoked")
+
+    kernel.authorize_extension_execution = deny
+    result = catalog.execute(tool, arguments)
+    assert result["state"] == "UNKNOWN" and result["recovery_required"]
+    assert len(adapter.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "error", [TimeoutError(), NKIError(EXECUTION_DENIED, "Lost", retryable=True)]
+)
+def test_uncertain_kernel_outcome_does_not_certify_no_dispatch(package, error):
+    _, _, _, catalog, tool, arguments = setup(package)
+    _, registry, _, kernel, adapter, _ = package
+
+    async def uncertain(*args, **kwargs):
+        raise error
+
+    kernel.authorize_extension_execution = uncertain
+    result = catalog.execute(tool, arguments)
+    assert result["state"] == "UNKNOWN" and result["recovery_required"]
+    assert not list(registry.objects.glob("*/executions/claims/*.json"))
+    assert not adapter.calls
 
 
 def test_receipt_permission_failure_after_dispatch_remains_unknown(

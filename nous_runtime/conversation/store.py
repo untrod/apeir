@@ -132,6 +132,8 @@ class ConversationStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_messages_conversation_sequence
                     ON messages(conversation_id, sequence);
+                CREATE INDEX IF NOT EXISTS idx_messages_run_conversation
+                    ON messages(run_id, conversation_id) WHERE run_id <> '';
                 CREATE INDEX IF NOT EXISTS idx_conversations_workspace_owner
                     ON conversations(workspace_id, owner_id, updated_at);
                 CREATE TABLE IF NOT EXISTS personal_memory_settings (
@@ -149,6 +151,14 @@ class ConversationStore:
                     revision INTEGER NOT NULL,
                     updated_at TEXT NOT NULL,
                     UNIQUE(owner, scope, normalized_title)
+                );
+                CREATE TABLE IF NOT EXISTS chat_turns (
+                    request_id TEXT PRIMARY KEY,
+                    request_digest TEXT NOT NULL,
+                    conversation_id TEXT NOT NULL,
+                    intent TEXT NOT NULL,
+                    assistant_message_id TEXT,
+                    outcome_json TEXT
                 );
                 CREATE TABLE IF NOT EXISTS temporary_memory_conversations (
                     conversation_id TEXT PRIMARY KEY REFERENCES conversations(conversation_id) ON DELETE CASCADE
@@ -173,21 +183,25 @@ class ConversationStore:
         if not workspace_id or not owner_id:
             raise ValueError("workspace_id and owner_id are required")
         with self._db() as connection:
-            connection.execute(
-                "INSERT INTO conversations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    conversation.conversation_id,
-                    workspace_id,
-                    owner_id,
-                    title,
-                    conversation.created_at,
-                    conversation.updated_at,
-                    "",
-                    0,
-                    "",
-                ),
-            )
+            self._insert_conversation(connection, conversation)
         return conversation
+
+    @staticmethod
+    def _insert_conversation(connection, conversation):
+        connection.execute(
+            "INSERT INTO conversations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                conversation.conversation_id,
+                conversation.workspace_id,
+                conversation.owner_id,
+                conversation.title,
+                conversation.created_at,
+                conversation.updated_at,
+                "",
+                0,
+                "",
+            ),
+        )
 
     def get(
         self,
@@ -242,63 +256,64 @@ class ConversationStore:
     def append(self, message: ConversationMessage) -> ConversationMessage:
         with self._db() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            conversation = connection.execute(
-                "SELECT deleted_at FROM conversations WHERE conversation_id = ?",
-                (message.conversation_id,),
+            return self._append_locked(connection, message)
+
+    def _append_locked(self, connection, message):
+        conversation = connection.execute(
+            "SELECT deleted_at FROM conversations WHERE conversation_id = ?",
+            (message.conversation_id,),
+        ).fetchone()
+        if conversation is None or conversation["deleted_at"]:
+            raise KeyError(f"conversation is unavailable: {message.conversation_id}")
+        if message.event_id:
+            existing = connection.execute(
+                "SELECT * FROM messages WHERE conversation_id = ? AND event_id = ?",
+                (message.conversation_id, message.event_id),
             ).fetchone()
-            if conversation is None or conversation["deleted_at"]:
-                raise KeyError(
-                    f"conversation is unavailable: {message.conversation_id}"
-                )
-            if message.event_id:
-                existing = connection.execute(
-                    "SELECT * FROM messages WHERE conversation_id = ? AND event_id = ?",
-                    (message.conversation_id, message.event_id),
-                ).fetchone()
-                if existing:
-                    return self._message(existing)
-            connection.execute(
-                """INSERT INTO messages (
-                    message_id, conversation_id, role, content, created_at, event_id,
-                    run_id, task_id, attachment_ids_json, citations_json, metadata_json
-                ) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?)""",
-                (
-                    message.message_id,
-                    message.conversation_id,
-                    message.role,
-                    message.content,
-                    message.created_at,
-                    message.event_id,
-                    message.run_id,
-                    message.task_id,
-                    json.dumps(message.attachment_ids),
-                    json.dumps(
-                        [item.to_dict() for item in message.citations],
-                        ensure_ascii=False,
-                    ),
-                    json.dumps(message.metadata, ensure_ascii=False),
+            if existing:
+                return self._message(existing)
+        connection.execute(
+            """INSERT INTO messages (
+                message_id, conversation_id, role, content, created_at, event_id,
+                run_id, task_id, attachment_ids_json, citations_json, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?)""",
+            (
+                message.message_id,
+                message.conversation_id,
+                message.role,
+                message.content,
+                message.created_at,
+                message.event_id,
+                message.run_id,
+                message.task_id,
+                json.dumps(message.attachment_ids),
+                json.dumps(
+                    [item.to_dict() for item in message.citations],
+                    ensure_ascii=False,
                 ),
-            )
-            now = utc_now()
+                json.dumps(message.metadata, ensure_ascii=False),
+            ),
+        )
+        now = utc_now()
+        connection.execute(
+            "UPDATE conversations SET updated_at = ? WHERE conversation_id = ?",
+            (now, message.conversation_id),
+        )
+        count = int(
             connection.execute(
-                "UPDATE conversations SET updated_at = ? WHERE conversation_id = ?",
-                (now, message.conversation_id),
+                "SELECT COUNT(*) FROM messages WHERE conversation_id = ?",
+                (message.conversation_id,),
+            ).fetchone()[0]
+        )
+        archived = max(0, count - self.active_window)
+        if archived:
+            summary = self._summarize_locked(
+                connection, message.conversation_id, archived
             )
-            count = int(
-                connection.execute(
-                    "SELECT COUNT(*) FROM messages WHERE conversation_id = ?",
-                    (message.conversation_id,),
-                ).fetchone()[0]
+            connection.execute(
+                "UPDATE conversations SET summary = ?, archived_count = ? WHERE conversation_id = ?",
+                (summary, archived, message.conversation_id),
             )
-            archived = max(0, count - self.active_window)
-            if archived:
-                summary = self._summarize_locked(
-                    connection, message.conversation_id, archived
-                )
-                connection.execute(
-                    "UPDATE conversations SET summary = ?, archived_count = ? WHERE conversation_id = ?",
-                    (summary, archived, message.conversation_id),
-                )
         return message
 
     def history(
@@ -317,41 +332,147 @@ class ConversationStore:
             ).fetchall()
         return [self._message(row) for row in rows]
 
+    def list_summaries(
+        self, *, workspace_id: str, owner_id: str, limit: int, offset: int
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Page one owner's metadata without reading message bodies."""
+        with self._db() as connection:
+            connection.execute("BEGIN")
+            scope = (workspace_id, owner_id)
+            total = connection.execute(
+                """SELECT COUNT(*) FROM conversations
+                   WHERE workspace_id = ? AND owner_id = ? AND deleted_at = ''""",
+                scope,
+            ).fetchone()[0]
+            rows = connection.execute(
+                """SELECT c.*, (SELECT COUNT(*) FROM messages m
+                            WHERE m.conversation_id = c.conversation_id) AS message_count,
+                          (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.conversation_id
+                            ORDER BY m.sequence DESC LIMIT 1) AS last_message_at
+                   FROM conversations c
+                   WHERE c.workspace_id = ? AND c.owner_id = ? AND c.deleted_at = ''
+                   ORDER BY c.updated_at DESC, c.conversation_id LIMIT ? OFFSET ?""",
+                (*scope, max(1, min(limit, 500)), max(0, min(offset, 2**63 - 1))),
+            ).fetchall()
+            return [dict(row) for row in rows], total
+
+    def history_page(
+        self,
+        conversation_id: str,
+        *,
+        workspace_id: str,
+        owner_id: str,
+        limit: int = 1000,
+        before_sequence: int | None = None,
+    ) -> tuple[dict[str, Any], list[ConversationMessage], int | None] | None:
+        """Read the latest visible messages and page older messages by sequence."""
+        limit = max(1, min(limit, 1000))
+        with self._db() as connection:
+            connection.execute("BEGIN")
+            row = connection.execute(
+                """SELECT c.*, (SELECT COUNT(*) FROM messages m
+                            WHERE m.conversation_id = c.conversation_id) AS message_count,
+                          (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.conversation_id
+                            ORDER BY m.sequence DESC LIMIT 1) AS last_message_at,
+                          EXISTS(SELECT 1 FROM temporary_memory_conversations t
+                            WHERE t.conversation_id = c.conversation_id) AS temporary_memory
+                   FROM conversations c WHERE c.conversation_id = ? AND c.workspace_id = ?
+                     AND c.owner_id = ? AND c.deleted_at = ''""",
+                (conversation_id, workspace_id, owner_id),
+            ).fetchone()
+            if row is None:
+                return None
+            cursor_clause = " AND sequence < ?" if before_sequence is not None else ""
+            cursor_values = (before_sequence,) if before_sequence is not None else ()
+            messages = connection.execute(
+                "SELECT * FROM messages WHERE conversation_id = ?"
+                + cursor_clause
+                + " ORDER BY sequence DESC LIMIT ?",
+                (conversation_id, *cursor_values, limit + 1),
+            ).fetchall()
+            next_before = (
+                messages[limit - 1]["sequence"] if len(messages) > limit else None
+            )
+            return (
+                dict(row),
+                [self._message(item) for item in reversed(messages[:limit])],
+                next_before,
+            )
+
+    def linked_run_visibility(
+        self, run_ids: list[str], *, workspace_id: str, owner_id: str
+    ) -> dict[str, bool]:
+        """Resolve owner-bound runs, including older runs linked by their messages."""
+        if not run_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in run_ids)
+        with self._db() as connection:
+            rows = connection.execute(
+                f"""WITH bindings AS (
+                    SELECT request_id AS run_id, conversation_id FROM chat_turns
+                    WHERE request_id IN ({placeholders})
+                    UNION
+                    SELECT run_id, conversation_id FROM messages
+                    WHERE run_id IN ({placeholders})
+                )
+                SELECT b.run_id, MIN(CASE WHEN c.workspace_id = ? AND c.owner_id = ?
+                    AND c.deleted_at = '' THEN 1 ELSE 0 END) AS visible
+                FROM bindings b LEFT JOIN conversations c USING(conversation_id)
+                GROUP BY b.run_id""",
+                (*run_ids, *run_ids, workspace_id, owner_id),
+            ).fetchall()
+        return {row["run_id"]: bool(row["visible"]) for row in rows}
+
     def search_messages(
         self,
         query: str,
         *,
         conversation_id: str = "",
+        workspace_id: str = "",
+        owner_id: str = "",
         limit: int = 50,
         offset: int = 0,
     ) -> list[ConversationMessage]:
         """Search bounded conversation logs without exposing another store."""
         if not query.strip():
             return []
-        clauses = ["instr(lower(content), lower(?)) > 0"]
+        clauses = ["instr(lower(m.content), lower(?)) > 0", "c.deleted_at = ''"]
         values: list[Any] = [query]
         if conversation_id:
-            clauses.append("conversation_id = ?")
+            clauses.append("m.conversation_id = ?")
             values.append(conversation_id)
+        if workspace_id:
+            clauses.append("c.workspace_id = ?")
+            values.append(workspace_id)
+        if owner_id:
+            clauses.append("c.owner_id = ?")
+            values.append(owner_id)
         values.extend([max(1, min(limit, 500)), max(0, offset)])
         with self._db() as connection:
             rows = connection.execute(
-                "SELECT * FROM messages WHERE "
+                "SELECT m.* FROM messages m JOIN conversations c USING(conversation_id) WHERE "
                 + " AND ".join(clauses)
-                + " ORDER BY sequence DESC LIMIT ? OFFSET ?",
+                + " ORDER BY m.sequence DESC LIMIT ? OFFSET ?",
                 values,
             ).fetchall()
         return [self._message(row) for row in rows]
 
-    def context_window(self, conversation_id: str) -> dict[str, Any]:
+    def context_window(
+        self, conversation_id: str, *, workspace_id: str = "", owner_id: str = ""
+    ) -> dict[str, Any]:
         # One WAL read snapshot binds the excerpt and recent messages to the
         # same conversation revision, even while another request appends.
         with self._db() as connection:
             connection.execute("BEGIN")
-            row = connection.execute(
-                "SELECT * FROM conversations WHERE conversation_id = ? AND deleted_at = ''",
-                (conversation_id,),
-            ).fetchone()
+            query = "SELECT * FROM conversations WHERE conversation_id = ? AND deleted_at = ''"
+            values = [conversation_id]
+            if workspace_id:
+                query += " AND workspace_id = ?"
+                values.append(workspace_id)
+            if owner_id:
+                query += " AND owner_id = ?"
+                values.append(owner_id)
+            row = connection.execute(query, values).fetchone()
             if row is None:
                 raise KeyError(conversation_id)
             conversation = self._conversation(row)
@@ -388,6 +509,118 @@ class ConversationStore:
                 "latest_message_preserved": True,
             },
         }
+
+    def claim_chat_turn(
+        self,
+        request_id,
+        digest,
+        conversation,
+        message,
+        intent,
+        *,
+        temporary_memory,
+        creating,
+        original_run=None,
+    ):
+        with self._db() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = self._chat_turn_row(connection, request_id)
+            if existing is not None:
+                if (
+                    existing["owner_id"] != conversation.owner_id
+                    or existing["workspace_id"] != conversation.workspace_id
+                    or existing["deleted_at"] != ""
+                    or existing["request_digest"] != digest
+                ):
+                    raise ValueError(
+                        "Original chat request is unavailable or has different inputs."
+                    )
+                return self._chat_turn_outcome(existing)
+            if original_run is not None and original_run(request_id) is not None:
+                raise ValueError(
+                    "Original chat request is unavailable or has different inputs."
+                )
+            stored = connection.execute(
+                "SELECT owner_id, workspace_id, deleted_at FROM conversations "
+                "WHERE conversation_id = ?",
+                (conversation.conversation_id,),
+            ).fetchone()
+            if stored is None:
+                if not creating:
+                    raise PermissionError("Conversation is unavailable in this scope.")
+                self._insert_conversation(connection, conversation)
+            elif (
+                stored["owner_id"] != conversation.owner_id
+                or stored["workspace_id"] != conversation.workspace_id
+                or stored["deleted_at"]
+            ):
+                raise PermissionError("Conversation is unavailable in this scope.")
+            connection.execute(
+                "INSERT INTO chat_turns (request_id, request_digest, conversation_id, intent) "
+                "VALUES (?, ?, ?, ?)",
+                (request_id, digest, conversation.conversation_id, intent),
+            )
+            if temporary_memory:
+                connection.execute(
+                    "INSERT OR IGNORE INTO temporary_memory_conversations VALUES (?)",
+                    (conversation.conversation_id,),
+                )
+            self._append_locked(connection, message)
+        return None
+
+    def get_chat_turn(self, request_id, *, owner_id, workspace_id):
+        with self._db() as connection:
+            row = self._chat_turn_row(connection, request_id)
+        if (
+            row is None
+            or row["owner_id"] != owner_id
+            or row["workspace_id"] != workspace_id
+            or row["deleted_at"] != ""
+        ):
+            return None
+        return self._chat_turn_outcome(row)
+
+    @staticmethod
+    def _chat_turn_row(connection, request_id):
+        return connection.execute(
+            """SELECT t.*, c.owner_id, c.workspace_id, c.deleted_at, m.content
+               FROM chat_turns t LEFT JOIN conversations c USING (conversation_id)
+               LEFT JOIN messages m ON m.message_id = t.assistant_message_id
+               WHERE t.request_id = ?""",
+            (request_id,),
+        ).fetchone()
+
+    @staticmethod
+    def _chat_turn_outcome(row):
+        outcome = json.loads(row["outcome_json"]) if row["outcome_json"] else None
+        return {
+            "conversation_id": row["conversation_id"],
+            "intent": row["intent"],
+            "status": "pending",
+            "message": "The original request has no confirmed outcome yet.",
+            **(outcome or {}),
+            **({"message": row["content"]} if outcome is not None else {}),
+            "run_id": row["request_id"],
+        }
+
+    def complete_chat_turn(self, request_id, message, outcome):
+        with self._db() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute(
+                "UPDATE chat_turns SET assistant_message_id = ?, outcome_json = ? "
+                "WHERE request_id = ? AND conversation_id = ? AND outcome_json IS NULL",
+                (
+                    message.message_id,
+                    json.dumps(outcome, ensure_ascii=False),
+                    request_id,
+                    message.conversation_id,
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError(
+                    "Original chat request is unavailable or already completed."
+                )
+            self._append_locked(connection, message)
 
     def disable_conversation_memory(self, conversation_id: str) -> None:
         with self._db() as connection:

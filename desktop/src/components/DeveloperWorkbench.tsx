@@ -67,7 +67,7 @@ const input: React.CSSProperties = {
 export type WorkbenchDraft = { path: string; content: string; originalSha256: string };
 export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChange, onDraftSnapshot, embeddedConversation = true, onDiscussSavedFile, locale = "en" }: {
   onDiscussSavedFile?: (reference: { path: string; sha256: string; controller: string }) => void; onOpenEnvironments?: () => void; onDraftChange?: (protectedDraft: boolean) => void;
-  navigation?: { requestId: string; filePath?: string; newFilePath?: string };
+  navigation?: { requestId: string; filePath?: string; newFilePath?: string; proposalId?: string };
   onDraftSnapshot?: (drafts: WorkbenchDraft[]) => void; embeddedConversation?: boolean; locale?: "en" | "zh";
 }) {
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
@@ -515,7 +515,7 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
 
         <section style={{ ...panel, padding: space.md }}><WorkspaceProposals drafts={proposalDrafts}
           disabled={operationBusy || !!pending} onBusyChange={setProposalBusy}
-          focusProposalId={focusProposalId} onApplied={refreshAppliedFiles} /></section>
+          focusProposalId={navigation?.proposalId || focusProposalId} onApplied={refreshAppliedFiles} /></section>
 
         <section style={{ ...panel, padding: space.md }}>
           <div style={{ color: colors.text, fontWeight: typo.semibold, marginBottom: space.sm }}>Strict execution</div>

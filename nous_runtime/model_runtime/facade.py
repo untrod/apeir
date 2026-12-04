@@ -184,6 +184,9 @@ class GatewayRequest:
     execution: GatewayExecutionContext
     request_id: str = field(default="", kw_only=True)
     _input_admission: Any = field(default=None, repr=False, compare=False, kw_only=True)
+    _saved_memory_check: Callable[[], bool] | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
     _on_dispatch: Callable[[str, str, int], None] | None = field(
         default=None, repr=False, compare=False, kw_only=True
     )
@@ -343,6 +346,7 @@ class GatewayRequest:
         request = ModelRequest(
             task_id=self.execution.task_id,
             _input_admission=self._input_admission,
+            _saved_memory_check=self._saved_memory_check,
             _on_dispatch=self._on_dispatch,
             required_capabilities=capabilities,
             required_modalities=modalities,

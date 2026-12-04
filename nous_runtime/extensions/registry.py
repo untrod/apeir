@@ -6,6 +6,7 @@ import json
 import os
 import threading
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import wraps
 import hashlib
 import shutil
@@ -280,6 +281,27 @@ class ExtensionRegistry:
         verify_supply_chain_records(object_root, manifest, record)
         return manifest
 
+    def mcp_import_revision(self, manifest: ExtensionManifest) -> str:
+        """Keep the canonical version of an already acquired legacy MCP object."""
+        assert manifest.provenance is not None
+        path = (
+            self.objects
+            / manifest.provenance.digest.removeprefix("sha256:")
+            / "nous.extension.json"
+        )
+        if not path.is_file():
+            return manifest.version
+        stored = ExtensionManifest.from_dict(_read_json(path)).require_valid()
+        if (
+            stored.provenance is None
+            or stored.provenance.digest != manifest.provenance.digest
+            or stored.version not in {"0.0.0+imported", manifest.version}
+            or replace(stored, provenance=manifest.provenance, version=manifest.version)
+            != manifest
+        ):
+            raise ValueError("Stored MCP revision does not match the reviewed package")
+        return stored.version
+
     @_registry_writer
     def set_presentation_enabled(
         self,
@@ -551,17 +573,7 @@ class ExtensionRegistry:
             raise ValueError(
                 "execution claim digest does not match installed extension"
             )
-        if not operation_id or any(
-            value in operation_id for value in ("/", "\\", "..")
-        ):
-            raise ValueError("invalid extension operation id")
-        path = (
-            self.objects
-            / manifest.provenance.digest.removeprefix("sha256:")
-            / "executions"
-            / "claims"
-            / f"{operation_id}.json"
-        )
+        path = self._execution_claim_path(manifest.provenance.digest, operation_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             with path.open("x", encoding="utf-8", newline="\n") as handle:
@@ -575,23 +587,48 @@ class ExtensionRegistry:
             ) from exc
         return path
 
+    def read_execution_claim(
+        self, extension_id: str, operation_id: str
+    ) -> dict[str, Any] | None:
+        manifest = self.verify(extension_id)
+        assert manifest.provenance is not None
+        path = self._execution_claim_path(manifest.provenance.digest, operation_id)
+        if not path.is_file():
+            return None
+        claim = _read_json(path)
+        if (
+            claim.get("operation_id") != operation_id
+            or claim.get("content_digest") != manifest.provenance.digest
+        ):
+            raise ValueError("extension execution claim binding mismatch")
+        return claim
+
+    def _execution_claim_path(self, content_digest: str, operation_id: str) -> Path:
+        if not operation_id or any(
+            value in operation_id for value in ("/", "\\", "..")
+        ):
+            raise ValueError("invalid extension operation id")
+        return (
+            self.objects
+            / content_digest.removeprefix("sha256:")
+            / "executions"
+            / "claims"
+            / f"{operation_id}.json"
+        )
+
     def complete_execution_claim(
         self, extension_id: str, operation_id: str, receipt_id: str
     ) -> None:
         manifest = self.verify(extension_id)
         assert manifest.provenance is not None
-        path = (
-            self.objects
-            / manifest.provenance.digest.removeprefix("sha256:")
-            / "executions"
-            / "claims"
-            / f"{operation_id}.json"
-        )
+        path = self._execution_claim_path(manifest.provenance.digest, operation_id)
         if not path.is_file():
             raise ValueError("extension execution claim is missing")
         claim = _read_json(path)
         if claim.get("operation_id") != operation_id:
             raise ValueError("extension execution claim identity mismatch")
+        if claim.get("state") == "refused_before_dispatch":
+            raise ValueError("refused extension action cannot be completed")
         claim["state"] = "completed"
         claim["receipt_id"] = receipt_id
         _write_json(path, claim)
@@ -603,15 +640,31 @@ class ExtensionRegistry:
         tools: list[dict[str, Any]],
         *,
         discovery_receipt_id: str,
+        expected_digest: str | None = None,
+        expected_previous_receipt_id: str | None = None,
+        expected_authorization_receipt_id: str | None = None,
     ) -> None:
         manifest = self.verify(extension_id)
         assert manifest.provenance is not None
-        names = [str(item.get("name") or "") for item in tools]
+        index = self._index()
+        record = index["extensions"][extension_id]
         if (
-            not names
-            or any(not name for name in names)
-            or len(names) != len(set(names))
+            expected_digest is not None
+            and manifest.provenance.digest != expected_digest
+            or expected_previous_receipt_id is not None
+            and record.get("mcp_discovery_receipt", "") != expected_previous_receipt_id
+            or expected_authorization_receipt_id is not None
+            and (
+                record.get("authority") != "kernel_grant"
+                or (self.read_admission(extension_id) or {}).get("receipt_id")
+                != expected_authorization_receipt_id
+            )
         ):
+            raise ValueError(
+                "MCP package, authorization or catalog changed during discovery"
+            )
+        names = [str(item.get("name") or "") for item in tools]
+        if any(not name for name in names) or len(names) != len(set(names)):
             raise ValueError("discovered MCP tools require unique non-empty names")
         catalog = {
             "schema": "nous.mcp-tool-catalog/v1",
@@ -624,8 +677,6 @@ class ExtensionRegistry:
         catalog_digest = "sha256:" + hashlib.sha256(encoded).hexdigest()
         object_root = self.objects / manifest.provenance.digest.removeprefix("sha256:")
         _write_json(object_root / "mcp-tool-catalog.json", catalog)
-        index = self._index()
-        record = index["extensions"][extension_id]
         record["mcp_catalog_digest"] = catalog_digest
         record["mcp_discovery_receipt"] = discovery_receipt_id
         _write_json(self.index_path, index)
@@ -641,6 +692,8 @@ class ExtensionRegistry:
             / "mcp-tool-catalog.json"
         )
         if not path.exists():
+            if record.get("mcp_catalog_digest") or record.get("mcp_discovery_receipt"):
+                raise ValueError("Recorded MCP tool catalog is missing")
             return []
         catalog = _read_json(path)
         expected = str(record.get("mcp_catalog_digest") or "")

@@ -139,32 +139,34 @@ def resume_work(
 ) -> None:
     """Restore a Work checkpoint and reassess before any new action."""
     from nous_runtime.work.deliberation import verify_recorded_work
+    from nous_runtime.work.runtime import work_execution
 
     harness = WorkHarness(root)
-    snapshot = harness.require(run_id)
-    snapshot.execution_options.update(
-        {
-            "preferred_model": model
-            or str(snapshot.execution_options.get("preferred_model") or ""),
-            "read_only": read_only
-            or bool(snapshot.execution_options.get("read_only", False)),
-            "max_iterations": max_iterations,
-            "model_timeout_s": model_timeout_s,
-        }
-    )
-    harness.persist_progress(
-        snapshot,
-        "work.execution.configured",
-        {"source": "cli.resume"},
-    )
-    tools, deliberator = _runtime_components(root, snapshot)
-    snapshot = harness.resume(
-        run_id,
-        deliberator=deliberator,
-        tools=tools,
-        verifier=verify_recorded_work,
-        max_iterations=max_iterations,
-    )
+    with work_execution(harness.root, run_id):
+        snapshot = harness.require(run_id)
+        snapshot.execution_options.update(
+            {
+                "preferred_model": model
+                or str(snapshot.execution_options.get("preferred_model") or ""),
+                "read_only": read_only
+                or bool(snapshot.execution_options.get("read_only", False)),
+                "max_iterations": max_iterations,
+                "model_timeout_s": model_timeout_s,
+            }
+        )
+        harness.persist_progress(
+            snapshot,
+            "work.execution.configured",
+            {"source": "cli.resume"},
+        )
+        tools, deliberator = _runtime_components(root, snapshot)
+        snapshot = harness._resume_owned(
+            run_id,
+            deliberator=deliberator,
+            tools=tools,
+            verifier=verify_recorded_work,
+            max_iterations=max_iterations,
+        )
     _echo(snapshot.to_dict(), as_json=json_output)
 
 

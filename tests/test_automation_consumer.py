@@ -285,6 +285,26 @@ def test_one_shot_due_consumer_is_bounded_and_does_not_resume_prior_trigger(cons
         consumer.trigger(first["id"], "not-original-due")
 
 
+def test_pending_simulated_one_shot_recovers_original_without_effect(consumer):
+    due_at = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    binding = consumer.add_simulation(
+        name="Interrupted due", trigger="schedule", due_at=due_at
+    )
+    original = consumer.store.claim_automation_run(
+        binding["id"], "due:" + binding["due_at"]
+    )
+    restarted = AutomationConsumer(consumer.root, gate=consumer.gate)
+    restarted.admit_management(_build_context())
+
+    (result,) = restarted.run_due()
+    assert result["run_id"] == original.run_id
+    assert result["state"] == "waiting_approval"
+    assert result["effect_counts"][result["outputs"]["mutate"]["work_id"]] == 0
+    assert all(count == 0 for count in result["effect_counts"].values())
+    assert restarted.run_due() == []
+    assert restarted.history(binding["id"])["total"] == 1
+
+
 def test_immutable_definition_or_original_inputs_change_fails_closed(consumer):
     binding, pending = prepare(consumer)
     with consumer.store._db() as db:

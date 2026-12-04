@@ -9,7 +9,14 @@ import os
 from pathlib import Path
 from typing import Any
 
-from nous_runtime.extensions.executor import UnifiedExtensionExecutor
+from nous_runtime.extensions.executor import (
+    EXECUTION_DENIED,
+    ExtensionDispatchRefused,
+    UnifiedExtensionExecutor,
+    _digest,
+    _operation_id,
+    _refusal_claim,
+)
 from nous_runtime.extensions.models import ToolSpec
 from nous_runtime.extensions.registry import ExtensionRegistry
 from nous_runtime.events import RunState
@@ -23,7 +30,7 @@ class WorkExtensionTools:
         self.snapshot = snapshot
         self.executor = executor
         self._work_reader = None
-        self.bindings: dict[str, tuple[str, str]] = {}
+        self.bindings: dict[str, tuple[str, str, str]] = {}
         self.tool_ids: dict[tuple[str, str], str] = {}
 
     def register(self, catalog) -> None:
@@ -74,7 +81,11 @@ class WorkExtensionTools:
             if tool.protocol in {"mcp", "openapi"}
         ]
         if tools:
-            self.bindings[extension_id] = (record["digest"], record["version"])
+            self.bindings[extension_id] = (
+                record["digest"],
+                record["version"],
+                record.get("mcp_catalog_digest", ""),
+            )
             catalog.register_extension_tools(extension_id, tools, executor=self.execute)
             for item in catalog.discover():
                 metadata = item.get("metadata", {})
@@ -89,7 +100,11 @@ class WorkExtensionTools:
         if (
             record.get("work_enabled") is not True
             or record.get("authority") != "kernel_grant"
-            or (record.get("digest"), record.get("version"))
+            or (
+                record.get("digest"),
+                record.get("version"),
+                record.get("mcp_catalog_digest", ""),
+            )
             != self.bindings.get(extension_id)
         ):
             raise PermissionError(
@@ -132,6 +147,15 @@ class WorkExtensionTools:
             result = asyncio.run(
                 self._invoke(extension_id, name, dict(arguments), key, dict(action))
             )
+        except ExtensionDispatchRefused as error:
+            return {
+                "ok": False,
+                "state": "DENIED",
+                "recovery_required": False,
+                "error_code": EXECUTION_DENIED,
+                "error": str(error),
+                "extension_id": extension_id,
+            }
         except Exception as error:
             # A claim may already exist. Keep the original Work unresolved; never
             # create another key or silently replay a potentially completed call.
@@ -212,14 +236,55 @@ def register_work_extensions(catalog, root, snapshot) -> None:
     WorkExtensionTools(Path(root), snapshot).register(catalog)
 
 
-def work_extension_records(root: Path) -> dict[str, Any]:
+def original_dispatch_refused(tools, snapshot, tool_name, arguments, result) -> bool:
+    """Accept refusal only with the original action's durable dispatch fence."""
+    from nous_runtime.tools import ToolCatalog
+
+    if result.get("error_code") != EXECUTION_DENIED or type(tools) is not ToolCatalog:
+        return False
+    try:
+        definition = tools.require(tool_name)
+        if definition.execution_backend not in {"extension:mcp", "extension:openapi"}:
+            return False
+        action = snapshot.pending_action
+        if action["tool"] != tool_name or type(action["action_sequence"]) is not int:
+            return False
+        extension_id = definition.metadata["extension_id"]
+        operation = (
+            definition.metadata["operation"] or definition.metadata["source_tool_name"]
+        )
+        registry = ExtensionRegistry(
+            Path(snapshot.workspace_root) / ".nous" / "extensions"
+        )
+        with registry._writer_lock():
+            record = registry.get_record(extension_id)
+            if record is None:
+                return False
+            digest = record["digest"]
+            parameter_hash = _digest(arguments)
+            key = f"work:{snapshot.run_id}:action:{action['action_sequence']}"
+            operation_id = _operation_id(
+                extension_id, digest, operation, parameter_hash, key
+            )
+            return registry.read_execution_claim(
+                extension_id, operation_id
+            ) == _refusal_claim(operation_id, digest, parameter_hash)
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
+def work_extension_records(
+    root: Path, *, extension_id: str | None = None
+) -> dict[str, Any]:
     """Read installed metadata only; enabled does not assert live executability."""
     registry = ExtensionRegistry(root / ".nous" / "extensions")
     records, diagnostics = [], []
     for record in registry.list():
-        extension_id = record["extension_id"]
+        package_id = record["extension_id"]
+        if extension_id is not None and package_id != extension_id:
+            continue
         try:
-            manifest = registry.verify(extension_id)
+            manifest = registry.verify(package_id)
             if not manifest.tools and manifest.source_format != "mcp-config":
                 continue
             if len(records) >= 64:
@@ -228,12 +293,12 @@ def work_extension_records(root: Path) -> dict[str, Any]:
             if manifest.source_format == "mcp-config":
                 tools.extend(
                     ToolSpec(**item)
-                    for item in registry.read_discovered_tools(extension_id)
+                    for item in registry.read_discovered_tools(package_id)
                 )
             supported = [tool for tool in tools if tool.protocol in {"mcp", "openapi"}]
             records.append(
                 {
-                    "extension_id": extension_id,
+                    "extension_id": package_id,
                     "version": record["version"],
                     "digest": record["digest"],
                     "enabled": record.get("work_enabled", False),
@@ -241,8 +306,13 @@ def work_extension_records(root: Path) -> dict[str, Any]:
                     "authority": record.get("authority", "none"),
                     "status": "REVOKED"
                     if record["state"] == "revoked"
+                    else "UNSUPPORTED"
+                    if manifest.source_format == "mcp-config"
+                    and len(manifest.entry_points) != 1
                     else "NEEDS_AUTHORIZATION"
                     if record.get("authority") != "kernel_grant"
+                    else "NO_TOOLS"
+                    if not tools and record.get("mcp_discovery_receipt")
                     else "NEEDS_DISCOVERY"
                     if not tools
                     else "UNSUPPORTED"
@@ -260,7 +330,7 @@ def work_extension_records(root: Path) -> dict[str, Any]:
         except (ValueError, TypeError, OSError) as error:
             diagnostics.append(
                 {
-                    "extension_id": extension_id,
+                    "extension_id": package_id,
                     "state": "BLOCKED",
                     "reason": str(error)[:256],
                 }

@@ -387,6 +387,7 @@ class ModelGateway:
                                 replace(
                                     guarded_request,
                                     _input_admission=None,
+                                    _saved_memory_check=None,
                                     _on_dispatch=None,
                                 ),
                                 descriptor,
@@ -597,6 +598,7 @@ class ModelGateway:
             locked_request = replace(
                 ModelRequest.from_dict(payload),
                 _input_admission=request._input_admission,
+                _saved_memory_check=request._saved_memory_check,
             )
             # Each child must obey the aggregate deadline at its own admission
             # boundary. Outer cancellation alone cannot prevent dispatch after
@@ -834,7 +836,9 @@ class ModelGateway:
                 self._mark_selected_input(guarded_request)
                 self._active[request.request_id] = adapter
                 iterator = adapter.stream(
-                    replace(guarded_request, _input_admission=None),
+                    replace(
+                        guarded_request, _input_admission=None, _saved_memory_check=None
+                    ),
                     descriptor,
                     instance,
                 )
@@ -1174,6 +1178,13 @@ class ModelGateway:
         transport=None,
         provider_id=None,
     ):
+        if (
+            request._saved_memory_check is not None
+            and not request._saved_memory_check()
+        ):
+            from nous_runtime.context.selected_input import SelectedInputError
+
+            raise SelectedInputError("saved_memory_dispatch_denied")
         admission = request._input_admission
         if admission is None:
             if request.metadata.get("requires_selected_input_admission"):

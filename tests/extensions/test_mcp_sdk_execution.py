@@ -185,6 +185,58 @@ def test_mcp_catalog_tamper_blocks_tool_before_execution(tmp_path: Path):
         )
 
 
+def test_discovery_recovers_current_receipt_and_explicit_refresh_replaces_catalog(
+    tmp_path,
+):
+    registry, extension_id, executor = setup(tmp_path)
+    adapter = executor.adapters["mcp"]
+    execute = adapter.execute
+    calls = []
+
+    async def probe(invocation, *, permit_id):
+        from nous_runtime.extensions.executor import AdapterResult
+
+        calls.append(invocation.operation)
+        if len(calls) == 2:
+            return AdapterResult(success=True, output={"tools": []})
+        return await execute(invocation, permit_id=permit_id)
+
+    adapter.execute = probe
+    original = asyncio.run(
+        executor.discover_mcp_tools(extension_id, idempotency_key="original")
+    )
+    first_receipt = registry.get_record(extension_id)["mcp_discovery_receipt"]
+    assert (
+        asyncio.run(
+            executor.discover_mcp_tools(extension_id, idempotency_key="original")
+        )
+        == original
+    )
+    assert calls == ["tools/list"]
+
+    assert not asyncio.run(
+        executor.discover_mcp_tools(extension_id, idempotency_key="refresh-1")
+    )
+    assert not asyncio.run(
+        executor.discover_mcp_tools(extension_id, idempotency_key="refresh-1")
+    )
+    assert registry.get_record(extension_id)["mcp_discovery_receipt"] != first_receipt
+    with pytest.raises(ExtensionExecutionError, match="already claimed"):
+        asyncio.run(
+            executor.discover_mcp_tools(extension_id, idempotency_key="original")
+        )
+    assert calls == ["tools/list", "tools/list"]
+    with pytest.raises(ExtensionExecutionError, match="not declared"):
+        asyncio.run(
+            executor.execute_tool(
+                extension_id,
+                "echo",
+                {"value": "fixture"},
+                idempotency_key="removed-tool",
+            )
+        )
+
+
 def test_remote_transport_pins_public_ip_and_preserves_tls_identity():
     observed = {}
 

@@ -515,6 +515,13 @@ class WorkflowStore:
         with file_lock(self.path.with_name(f"workflow-run-{key}.lock")):
             yield
 
+    def active_step_lock(self, run_id: str, step_id: str):
+        """Fence a timed-out host call until its original worker returns."""
+        key = binding_digest([run_id, step_id])
+        return file_lock(
+            self.path.with_name(f"workflow-step-{key}.lock"), blocking=False
+        )
+
     def bind_run(self, run_id: str, definition: WorkflowDefinition) -> WorkflowRun:
         with self._db() as connection:
             connection.execute("BEGIN IMMEDIATE")

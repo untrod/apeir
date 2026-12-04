@@ -350,8 +350,16 @@ function RenderInline({ tokens }: { tokens: InlineToken[] }): React.ReactNode {
             {token.content}
           </code>
         );
-      case "link":
-        if (classifyLinkTarget(token.url) === "blocked") {
+      case "link": {
+        const kind = classifyLinkTarget(token.url);
+        if (kind === "workspace") {
+          return (
+            <span key={i} title={token.url} style={{ color: colors.textSecondary }}>
+              <RenderInline tokens={token.content} /> <code>{token.url}</code>
+            </span>
+          );
+        }
+        if (kind === "blocked") {
           return (
             <span key={i} title="Blocked unsafe link" style={{ color: colors.textTertiary, textDecoration: "line-through" }}>
               <RenderInline tokens={token.content} />
@@ -371,6 +379,7 @@ function RenderInline({ tokens }: { tokens: InlineToken[] }): React.ReactNode {
             <RenderInline tokens={token.content} />
           </a>
         );
+      }
       default:
         return null;
     }
