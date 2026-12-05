@@ -30,12 +30,13 @@ Windows 10 installation testing is pending on physical hardware.
 Download both artifacts from the same build and extract them into separate
 folders, named `runtime` and `frontend` here:
 
-- [Runtime wheel](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15398873808)
-- [Built Studio](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15399988976)
+- [Runtime wheel](https://github.com/untrod/apeir/actions/runs/47381087711/artifacts/15863294017)
+- [Built Studio](https://github.com/untrod/apeir/actions/runs/47381087711/artifacts/15865345931)
 
-These packages use source revision `02ff7c327b5332603d4da12de302be31e1e3eac9`.
+These packages use source revision `eed67d4fa77ce2585ef8b642417db42256b91c2c`.
 GitHub sign-in is required. Check the [download metadata](#download-metadata)
-for hashes and retention dates.
+for hashes and retention dates. If either download is unavailable, follow
+[Developer Setup](#developer-setup) to run Studio and the Runtime from source.
 
 Before installing, run this from each extracted folder to check its contents:
 
@@ -206,22 +207,22 @@ a Runtime wheel, built frontend and their checksums.
 
 | Package | Source revision | Available until (UTC) |
 | --- | --- | --- |
-| [Runtime wheel](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15398873808) and [browser Studio](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15399988976) | `02ff7c327b5332603d4da12de302be31e1e3eac9` | 2026-12-07 16:41 |
+| [Runtime wheel](https://github.com/untrod/apeir/actions/runs/47381087711/artifacts/15863294017) | `eed67d4fa77ce2585ef8b642417db42256b91c2c` | 2026-12-11 17:02 |
+| [Browser Studio](https://github.com/untrod/apeir/actions/runs/47381087711/artifacts/15865345931) | `eed67d4fa77ce2585ef8b642417db42256b91c2c` | 2026-12-11 17:01 |
 | [Windows x64](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15404149048) | `02ff7c327b5332603d4da12de302be31e1e3eac9` | 2026-12-14 17:33 |
 | [Windows ARM64](https://github.com/untrod/apeir/actions/runs/46464423237/artifacts/15406426349) | `02ff7c327b5332603d4da12de302be31e1e3eac9` | 2026-12-14 17:49 |
 
-The Source Preview and both Windows packages use the same software revision.
-The table tracks the source embedded in the packages. These are expiring
-Actions artifacts. Public GitHub Releases are pending.
+Each row gives the source embedded in that package. These are expiring Actions
+artifacts. Public GitHub Releases are pending.
 
 <details>
 <summary>File checksums / SHA-256</summary>
 
-These hashes apply to files **inside** the downloaded artifacts:
+For Source Preview files, use the `SHA256SUMS.txt` in each extracted artifact.
+The Windows file hashes below apply after extraction:
 
 | File | SHA-256 |
 | --- | --- |
-| `apeir_distribution-0.1.0rc1-py3-none-any.whl` | `d384047e734abd4cb44b03277c375cf52e45a37dfd07bf1381634d570bdbceeb` |
 | `APEIR_0.1.0-rc1_x64-setup.exe` | `784de3ecb52854bb0e722a0e3a7210362b933972a4f5b5a09320c025734c7e8d` |
 | `APEIR-Portable-0.1.0-rc1-windows-x64.zip` | `8dde8ea97cbb3e05441728f27d5b9e2c4a236b1b3635a6d1163fc5fa26a428cd` |
 | `APEIR_0.1.0-rc1_arm64-setup.exe` | `680b876820150694655131c1b6e833fe83ff13ef0076545e71b28180011681de` |
@@ -231,8 +232,8 @@ Outer artifact ZIP hashes, before extraction:
 
 | Artifact | SHA-256 |
 | --- | --- |
-| Runtime | `9790f7affd50812e20addcc14c73664c650fc980d146ca6c4682e263d3ed7f92` |
-| Browser Studio | `5f34286eb3e09ccf48be17a24a41e66cbc7a4f9cd72c4c6628eeda459525a2ef` |
+| Runtime | `c8fb98c79c54de5d5b94bdb7de9e81018511a86dd15957e81f834808f47b64fe` |
+| Browser Studio | `c5feead0e142e4c0b21de3ea71b7eda720a8d48389eda6259c9a307508be9c94` |
 | Windows x64 | `ff1bfcf867866a728a252d2eee3e4915f84197fb74777d322569c57336fa4624` |
 | Windows ARM64 | `b69782dbf25ce13079213ace847f154cff0ce5f994548fc6497e96f9efc7b042` |
 
