@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import subprocess
+import sys
+
 from nous_runtime.intelligence.reliability.executor import _invoke_provider
 from nous_runtime.model_runtime.compatibility import (
     compatibility_events,
@@ -11,6 +14,29 @@ from nous_runtime.model_runtime.factory import (
     build_gateway_from_providers,
     gateway_service,
 )
+
+
+def test_model_runtime_can_be_imported_first() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+from nous_runtime.model_runtime import ModelDescriptor, ModelGateway, ModelRequest
+from nous_runtime import model
+
+assert model.ModelDescriptor is ModelDescriptor
+assert model.ModelGateway is ModelGateway
+assert model.UnifiedModelRequest is ModelRequest
+assert model.ModelRequest is not ModelRequest
+""",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 class LegacyReasonProvider:
