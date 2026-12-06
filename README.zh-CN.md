@@ -16,8 +16,8 @@
 APEIR 是本地优先的开源工作台。Studio 将项目文件、对话和可视化工作流放在一起，
 APEIR Runtime 负责权限、执行和结果记录。修改前可以查看 Diff，工作台布局也能按需要调整。
 
-[**⬇ Windows x64**](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15404149048) ·
-[**Windows ARM64**](https://github.com/untrod/apeir/actions/runs/46464423237/artifacts/15406426349) ·
+[**⬇ Windows x64**](https://github.com/untrod/apeir/actions/runs/47638221637/artifacts/15984737310) ·
+[**Windows ARM64**](https://github.com/untrod/apeir/actions/runs/47638221410/artifacts/15984985482) ·
 [**快速开始**](docs/operations/getting-started/QUICK_START.md) ·
 [**文档**](docs/README.md) · [English](README.md)
 
@@ -53,10 +53,10 @@ Intel/AMD Windows 选 **x64**，Windows on Arm 选 **ARM64**。
 下载并校验 x64 安装程序：
 
 ```powershell
-gh run download 46463797071 --repo untrod/apeir --name windows-x64-native-development-build --dir .\apeir-rc1-x64
+gh run download 47638221637 --repo untrod/apeir --name windows-x64-native-development-build --dir .\apeir-rc1-x64
 if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
 $setup = '.\apeir-rc1-x64\APEIR_0.1.0-rc1_x64-setup.exe'
-$expected = '784de3ecb52854bb0e722a0e3a7210362b933972a4f5b5a09320c025734c7e8d'
+$expected = 'd21217e196c61ea23a02c63bcd0457e2b743328ed1c230e09fcb98980724cdfe'
 if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 Write-Host 'Verified. Open the installer when ready.'
 ```
