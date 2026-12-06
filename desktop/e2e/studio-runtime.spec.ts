@@ -563,6 +563,7 @@ test("Chat stops waiting without claiming backend cancellation or resubmitting t
     if (route.request().method() !== "POST") { await route.continue(); return; }
     submissions += 1; original = String(route.request().postDataJSON().request_id || "");
     try {
+      expect(route.request().postDataJSON().agent_mode).toBe("chat");
       // Hold an actual model-disabled Runtime response, not a fabricated reply.
       const response = await route.fetch();
       const reply = await response.json();
@@ -576,6 +577,7 @@ test("Chat stops waiting without claiming backend cancellation or resubmitting t
     finally { settled(); }
   });
   try {
+    await expect(chat.getByRole("combobox", { name: "Mode", exact: true })).toHaveValue("chat");
     await chat.getByRole("textbox", { name: "Message", exact: true }).fill("Explain a pure function.");
     await chat.getByTitle("Send (Enter)", { exact: true }).click();
     await responseReceived;
@@ -1971,6 +1973,7 @@ test("Studio uses one Chat for saved file context, protects drafts and keeps the
   await page.getByRole("button", { name: "Discuss saved file", exact: true }).click();
   const chat = page.getByRole("region", { name: "AI conversation", exact: true });
   await expect(chat.getByLabel("Selected workspace reference")).toContainText("example.py");
+  await expect(chat.getByRole("combobox", { name: "Mode", exact: true })).toHaveValue("read_only");
   const draft = chat.getByRole("textbox", { name: "Message", exact: true });
   await draft.fill("Preserve this original draft");
   if (!(await page.locator(".developer-file-browser > details").evaluate(node => (node as HTMLDetailsElement).open))) await page.locator(".developer-file-browser summary").click();

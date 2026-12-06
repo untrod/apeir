@@ -138,6 +138,34 @@ Automatic local detection accepts exact loopback hosts. A profile called
 A trusted remote inference node needs an explicit host locality declaration.
 PRIVATE/OFFLINE routing does not silently switch to cloud services.
 
+### Price an unmetered local model
+
+If you control the local server and have verified that it serves this model
+without a metered API, add an explicit entry to your reviewed pricing catalog.
+Use the exact Provider ID and vendor model ID in Settings. For a Provider named
+`workstation` serving `my-model`, a catalog containing only that entry looks like
+this:
+
+```json
+{
+  "models": {
+    "workstation/my-model": {
+      "input_per_million_usd": 0,
+      "output_per_million_usd": 0,
+      "cached_input_per_million_usd": 0,
+      "cache_creation_input_per_million_usd": 0
+    }
+  }
+}
+```
+
+Save the catalog as UTF-8 and set `APEIR_MODEL_PRICING_FILE` to the file's
+absolute path on the Runtime host. Restart the Runtime or native Studio from
+that environment. On PowerShell, set `$env:APEIR_MODEL_PRICING_FILE` before
+launching Studio. Keep the reviewed rates for any cloud models in the same
+catalog. A loopback URL can also be a proxy to a billed API, so price it using
+the upstream rates in that case. [Cost configuration](../configuration/CONFIG_REFERENCE.md#cost-controls)
+
 An explicit selected model remains locked, including collaboration roles.
 Unavailable selection reports an error. Automatic routing uses the existing
 Router; neither routing nor agent collaboration supplies execution permission.

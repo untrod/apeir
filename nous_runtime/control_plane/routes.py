@@ -381,6 +381,7 @@ def handle_model_test(
             routing_mode=RoutingMode.LOCKED,
             max_latency_ms=15000,
             timeout_s=20,
+            metadata={"max_tokens": 64},
         )
         start = time.monotonic()
         response = gateway.invoke_sync(request)
@@ -417,14 +418,21 @@ def handle_model_test(
             return err_response(
                 "NOUS_DEPENDENCY_MISSING", "Model runtime not available"
             )
+        from nous_runtime.model_runtime.cost_control import ModelPricingRequired
         from nous_runtime.model_runtime.errors import ModelProviderResponseError
 
         code = (
-            exc.provider_error_code
+            exc.code
+            if isinstance(exc, ModelPricingRequired)
+            else exc.provider_error_code
             if isinstance(exc, ModelProviderResponseError)
             else ""
         )
         worker_diagnostics = {
+            ModelPricingRequired.code: (
+                "Model pricing is required. Configure reviewed rates for this "
+                "Provider and model on the Controller before testing."
+            ),
             "NOUS_KERNEL_PROVIDER_CREDENTIAL": (
                 "Kernel rejected the saved Provider credential reference. "
                 "Check the credentials configured on the Controller host."
