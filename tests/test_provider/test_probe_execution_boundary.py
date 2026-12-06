@@ -309,6 +309,28 @@ def test_model_test_failure_keeps_original_request_without_echoing_provider_exce
     assert fake_value not in json.dumps(result)
 
 
+def test_model_test_explains_missing_pricing_without_retry(monkeypatch):
+    from nous_runtime.model_runtime.cost_control import ModelPricingRequired
+
+    requests = []
+
+    class Gateway:
+        def invoke_sync(self, request):
+            requests.append(request.request_id)
+            raise ModelPricingRequired("private accounting details")
+
+    monkeypatch.setattr(
+        "nous_runtime.model_runtime.factory.gateway_service.get", lambda: Gateway()
+    )
+    result = handle_model_test_request({"model_id": "example/model"})["data"]
+    assert result["error_code"] == ModelPricingRequired.code
+    assert "reviewed rates" in result["error"]
+    assert "private accounting details" not in result["error"]
+    assert result["healthy"] is False
+    assert requests == [result["request_id"]]
+    assert result["tokens_used"] is None
+
+
 def test_configuration_validation_over_authenticated_runtime_http(
     tmp_path, monkeypatch
 ):

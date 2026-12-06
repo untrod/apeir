@@ -8,6 +8,7 @@ from nous_runtime.model_runtime.cost_control import (
     CostController,
     CostLimitExceeded,
     CostPolicy,
+    ModelPricingRequired,
     Pricing,
     PricingCatalog,
     Usage,
@@ -27,6 +28,21 @@ def _controller(path: Path, **limits: object) -> CostController:
     policy = CostPolicy(**limits)
     pricing = PricingCatalog({"provider/model": Pricing(1.0, 2.0, 0.25)})
     return CostController(path / "usage.sqlite3", policy=policy, pricing=pricing)
+
+
+def test_reviewed_free_model_does_not_waive_pricing_for_other_providers(tmp_path):
+    controller = CostController(
+        tmp_path / "usage.sqlite3",
+        pricing=PricingCatalog({"workstation/model": Pricing(0, 0, 0, 0)}),
+    )
+    reservation = controller.authorize(
+        _request(max_tokens=64), provider_id="workstation", model_id="model"
+    )
+    assert reservation.estimated_cost_usd == 0
+    assert reservation.estimated_usage.output_tokens == 64
+
+    with pytest.raises(ModelPricingRequired):
+        controller.authorize(_request(), provider_id="cloud", model_id="model")
 
 
 def test_usage_normalizes_provider_field_names() -> None:

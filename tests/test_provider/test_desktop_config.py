@@ -66,6 +66,7 @@ def test_body_safe_model_test_uses_the_configured_gateway(monkeypatch):
         def invoke_sync(self, request):
             captured["models"] = request.preferred_models
             captured["routing_mode"] = request.routing_mode.value
+            captured["max_tokens"] = request.metadata["max_tokens"]
             return Response()
 
     from nous_runtime.model_runtime.factory import gateway_service
@@ -85,6 +86,7 @@ def test_body_safe_model_test_uses_the_configured_gateway(monkeypatch):
     assert result["data"]["execution"]["path"] == "gateway"
     assert captured["models"] == ("deepseek/deepseek-chat",)
     assert captured["routing_mode"] == "locked"
+    assert captured["max_tokens"] == 64
 
 
 def test_model_catalog_reads_the_active_gateway_registry(monkeypatch):

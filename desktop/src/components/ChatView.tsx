@@ -493,7 +493,7 @@ function ChatSession({
       return false;
     }
     const refs = workspaceFile ? [{ path: workspaceFile.path, sha256: workspaceFile.sha256 }] : undefined;
-    const mode = readOnly ? "read_only" : constraints.agent_mode || "agent";
+    const mode = readOnly ? "read_only" : constraints.agent_mode ?? (workspaceFile ? "read_only" : "chat");
     const binding = recoverOriginal ? await draftFingerprint(JSON.stringify([text, constraints.model_id, conversationId, mode, refs, temporaryMemory])) : undefined;
     const fingerprint = recoverOriginal ? await draftFingerprint(text) : undefined;
     if (!currentView()) return false;
@@ -591,7 +591,7 @@ function ChatSession({
   }, [conversationId, workspaceFile, readOnly, currentView, activeRunId, recordStoppedWait, locale, temporaryMemory, recoverOriginal, pendingChat, chatStorageKey, terminalChat]);
 
   async function handleRunWork(text: string, constraints: ComposerConstraints) {
-    if (!currentView() || loading || workBusy.current || constraints.agent_mode === "chat") return false;
+    if (!currentView() || loading || workBusy.current) return false;
     if (pendingChat) {
       setWorkResult({ message: t("Check the original Chat request before starting Work.", "请先查询原始对话请求，再启动任务。") });
       return false;
@@ -782,6 +782,7 @@ function ChatSession({
         modelCatalogStatus={modelCatalogStatus}
         nodes={nodes}
         conversationId={conversationId}
+        defaultMode={workspaceFile ? "read_only" : "chat"}
         readOnly={readOnly}
         attachmentsSupported={false}
         extendedConstraintsSupported={false}

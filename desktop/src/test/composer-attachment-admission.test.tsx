@@ -22,7 +22,7 @@ describe("unsupported Chat attachments", () => {
     expect(send).not.toHaveBeenCalled(); expect(input).toHaveValue("Keep this follow-up");
     view.rerender(<Composer {...props} onSend={send} streaming={false} />);
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(send).toHaveBeenCalledExactlyOnceWith("Keep this follow-up", [], {});
+    expect(send).toHaveBeenCalledExactlyOnceWith("Keep this follow-up", [], { agent_mode: "chat" });
   });
 
   it("disables attachment selection and explains the governed workspace alternative", () => {
@@ -59,7 +59,7 @@ describe("unsupported Chat attachments", () => {
     render(<Composer {...props} onSend={send} attachmentsSupported={false} />);
     const input = screen.getByRole("textbox"); fireEvent.change(input, { target: { value: "Explain the saved file" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(send).toHaveBeenCalledWith("Explain the saved file", [], {});
+    expect(send).toHaveBeenCalledWith("Explain the saved file", [], { agent_mode: "chat" });
     expect(input).toHaveValue("");
   });
   it("keeps Enter in the text box while an IME is composing", () => {
@@ -88,8 +88,25 @@ describe("unsupported Chat attachments", () => {
     render(<Composer {...props} extendedConstraintsSupported={false} />);
     expect(screen.queryByTitle("Constraints")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Node target")).not.toBeInTheDocument();
-    expect(screen.getByDisplayValue("Mode: Agent")).not.toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Mode" })).toHaveValue("chat");
     expect(screen.getByDisplayValue("Auto model")).not.toBeDisabled();
+  });
+
+  it("keeps explicit Work available and sends selected files in the supplied read-only mode", () => {
+    const send = vi.fn(), run = vi.fn().mockResolvedValue(false);
+    const view = render(<Composer {...props} onSend={send} onRunWork={run} />);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Review the project" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run as Work" }));
+    expect(run).toHaveBeenCalledWith("Review the project", { agent_mode: "chat" });
+    expect(send).not.toHaveBeenCalled();
+
+    view.unmount();
+    render(<Composer {...props} onSend={send} defaultMode="read_only" />);
+    const selectedFileInput = screen.getByRole("textbox");
+    fireEvent.change(selectedFileInput, { target: { value: "Read this file" } });
+    fireEvent.keyDown(selectedFileInput, { key: "Enter" });
+    expect(send).toHaveBeenCalledWith("Read this file", [], { agent_mode: "read_only" });
   });
   it("keeps the draft if a handler loses attachment support before Send", () => {
     const send = vi.fn();

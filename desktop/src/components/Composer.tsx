@@ -47,6 +47,7 @@ export interface ComposerProps {
   modelCatalogStatus?: "loading" | "ready" | "unavailable";
   nodes: Node[];
   conversationId?: string;
+  defaultMode?: NonNullable<ComposerConstraints["agent_mode"]>;
   readOnly?: boolean;
   attachmentsSupported?: boolean;
   extendedConstraintsSupported?: boolean;
@@ -88,12 +89,13 @@ export function Composer({
   onSend, onStop, disabled, streaming,
   models, nodes, conversationId, readOnly = false, modelCatalogStatus = "ready",
   attachmentsSupported = true, extendedConstraintsSupported = true,
-  stopLabel = "Stop waiting", onDraftChange, onRunWork, confirmedDraft,
+  stopLabel = "Stop waiting", onDraftChange, onRunWork, confirmedDraft, defaultMode = "chat",
 }: ComposerProps) {
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
   const [text, setText] = useState(() => loadDraft(conversationId));
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [constraints, setConstraints] = useState<ComposerConstraints>({});
+  const mode = readOnly ? "read_only" : constraints.agent_mode ?? defaultMode;
   const [showConstraints, setShowConstraints] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [admissionError, setAdmissionError] = useState("");
@@ -142,7 +144,8 @@ export function Composer({
     setAdmissionError("");
     submitting.current = true;
     try {
-      const admission = asWork ? onRunWork?.(trimmed, constraints) : onSend(trimmed, attachments, constraints);
+      const submitted = { ...constraints, agent_mode: mode };
+      const admission = asWork ? onRunWork?.(trimmed, submitted) : onSend(trimmed, attachments, submitted);
       const confirmed = admission instanceof Promise ? await admission : admission;
       if (confirmed === false) return;
       // Typing a follow-up during the admitted request must keep that draft.
@@ -153,7 +156,7 @@ export function Composer({
     } finally {
       submitting.current = false;
     }
-  }, [text, attachments, constraints, disabled, streaming, onSend, onRunWork, attachmentsSupported, extendedConstraintsSupported, modelCatalogStatus, models, locale]);
+  }, [text, attachments, constraints, mode, disabled, streaming, onSend, onRunWork, attachmentsSupported, extendedConstraintsSupported, modelCatalogStatus, models, locale]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -266,7 +269,7 @@ export function Composer({
           {enabledModels.map(model => <option key={model.id} value={model.id}>{model.display_name}</option>)}
         </select>
         <select
-          value={readOnly ? "read_only" : constraints.agent_mode || "agent"}
+          value={mode}
           aria-label={t("Mode", "模式")}
           disabled={readOnly || streaming}
           onChange={(e) => setConstraints((c) => ({
@@ -437,7 +440,7 @@ export function Composer({
         </div>
       </div>
 
-      {onRunWork && <button style={{ ...iconBtnStyle, width: "auto", paddingInline: space.sm }} onClick={() => void submit(true)} disabled={disabled || streaming || !text.trim() || constraints.agent_mode === "chat"}>
+      {onRunWork && <button style={{ ...iconBtnStyle, width: "auto", paddingInline: space.sm }} onClick={() => void submit(true)} disabled={disabled || streaming || !text.trim()}>
         {t("Run as Work", "作为任务执行")}
       </button>}
       {!attachmentsSupported && !admissionError && <details style={{ marginTop: space.sm, fontSize: typo.xs, color: colors.textSecondary }}><summary style={{ cursor: "pointer" }}>{t("File context", "文件上下文")}</summary><p>{t(CHAT_ATTACHMENTS_UNAVAILABLE, "请从项目中选择已保存的文件。发送前仍会检查读取与传输权限，不能直接上传附件。")}</p></details>}

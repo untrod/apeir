@@ -224,6 +224,15 @@ to route. **Live activity** shows where the Runtime dispatched the model
 request. The reply and conversation history keep the model reported in its
 result. If no model can run, Chat reports the reason.
 
+New composers start in **Chat only**; opening a saved file for discussion
+starts in **Read only** if no mode has been selected. Select **Agent** when
+you want the model to use the available workspace tools and prepare changes.
+**Run as Work** starts a separately governed task from the same draft.
+
+新对话默认使用 **仅对话**。从工作区打开已保存文件进行讨论时，未手动选择
+模式的编辑框使用 **只读**。需要模型使用工作区工具或准备修改时，显式选择
+**Agent**。也可以从同一草稿直接选择 **作为任务执行**。
+
 Activity also records tool calls,
 workspace files actually read, and requests waiting for approval. A read shows
 the saved file path and available line range. **Inspect model input** shows what

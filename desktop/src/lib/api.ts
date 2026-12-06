@@ -17,6 +17,11 @@ export interface RuntimeConfig {
 
 export function describeRuntimeFailure(message: string, locale: "en" | "zh" = "en"): string {
   const value = message.trim();
+  if (/known model pricing is required|model pricing is required/i.test(value)) {
+    return locale === "zh"
+      ? "当前模型缺少预算所需的定价。请在 Runtime 主机为该服务商和模型配置已核实的费率（APEIR_MODEL_PRICING_FILE），然后重启 Runtime。再次请求前请查看原执行记录。"
+      : "This model needs pricing to use the active budget. Set reviewed rates for this Provider and model on the Runtime host (APEIR_MODEL_PRICING_FILE), then restart Runtime. Check the original activity before sending again.";
+  }
   if (/HTTP 401|Unauthorized/i.test(value)) {
     return locale === "zh" ? "服务商认证失败。请在设置中更新凭据。" : "Provider authentication failed. Update the Provider credential in Settings, then retry.";
   }

@@ -31,6 +31,12 @@ class CostLimitExceeded(ModelRuntimeError):
     """A model request or response could not satisfy accounting limits."""
 
 
+class ModelPricingRequired(CostLimitExceeded):
+    """A monetary limit requires a reviewed price before dispatch."""
+
+    code = "NOUS_MODEL_PRICING_REQUIRED"
+
+
 def _utc_now() -> str:
     return (
         datetime.now(timezone.utc)
@@ -612,7 +618,7 @@ class CostController:
             or (attempt > 1 and policy.max_retry_cost_usd is not None)
         )
         if monetary_enforced and estimated_cost is None:
-            raise CostLimitExceeded(
+            raise ModelPricingRequired(
                 "known model pricing is required for the enforced monetary budget; "
                 "configure APEIR_MODEL_PRICING_FILE or explicitly select token-only policy"
             )
