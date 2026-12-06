@@ -14,8 +14,8 @@ Windows 用户直接选择安装版或 Portable；开发者可以安装 Python �
 
 ## Native Installation
 
-[Download x64](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15404149048) ·
-[Download ARM64](https://github.com/untrod/apeir/actions/runs/46464423237/artifacts/15406426349)
+[Download x64](https://github.com/untrod/apeir/actions/runs/47638221637/artifacts/15984737310) ·
+[Download ARM64](https://github.com/untrod/apeir/actions/runs/47638221410/artifacts/15984985482)
 
 Extract the downloaded bundle, then open its Setup installer. For Portable,
 extract the included Portable ZIP and open `APEIR-Portable/APEIR.exe`.
@@ -30,10 +30,10 @@ Windows 10 installation testing is pending on physical hardware.
 Download both artifacts from the same build and extract them into separate
 folders, named `runtime` and `frontend` here:
 
-- [Runtime wheel](https://github.com/untrod/apeir/actions/runs/47381087711/artifacts/15863294017)
-- [Built Studio](https://github.com/untrod/apeir/actions/runs/47381087711/artifacts/15865345931)
+- [Runtime wheel](https://github.com/untrod/apeir/actions/runs/47641073843/artifacts/15983509281)
+- [Built Studio](https://github.com/untrod/apeir/actions/runs/47641073843/artifacts/15984396531)
 
-These packages use source revision `eed67d4fa77ce2585ef8b642417db42256b91c2c`.
+These packages use source revision `778d075c20ebc12359117f01237221d081e6c37d`.
 GitHub sign-in is required. Check the [download metadata](#download-metadata)
 for hashes and retention dates. If either download is unavailable, follow
 [Developer Setup](#developer-setup) to run Studio and the Runtime from source.
@@ -207,12 +207,13 @@ a Runtime wheel, built frontend and their checksums.
 
 | Package | Source revision | Available until (UTC) |
 | --- | --- | --- |
-| [Runtime wheel](https://github.com/untrod/apeir/actions/runs/47381087711/artifacts/15863294017) | `eed67d4fa77ce2585ef8b642417db42256b91c2c` | 2026-12-11 17:02 |
-| [Browser Studio](https://github.com/untrod/apeir/actions/runs/47381087711/artifacts/15865345931) | `eed67d4fa77ce2585ef8b642417db42256b91c2c` | 2026-12-11 17:01 |
-| [Windows x64](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15404149048) | `02ff7c327b5332603d4da12de302be31e1e3eac9` | 2026-12-14 17:33 |
-| [Windows ARM64](https://github.com/untrod/apeir/actions/runs/46464423237/artifacts/15406426349) | `02ff7c327b5332603d4da12de302be31e1e3eac9` | 2026-12-14 17:49 |
+| [Runtime wheel](https://github.com/untrod/apeir/actions/runs/47641073843/artifacts/15983509281) | `778d075c20ebc12359117f01237221d081e6c37d` | 2026-12-13 11:02 |
+| [Browser Studio](https://github.com/untrod/apeir/actions/runs/47641073843/artifacts/15984396531) | `778d075c20ebc12359117f01237221d081e6c37d` | 2026-12-13 11:01 |
+| [Windows x64](https://github.com/untrod/apeir/actions/runs/47638221637/artifacts/15984737310) | `e483f0e414d2bf72b0a39121959dd210fccd62fb` | 2026-12-20 11:15 |
+| [Windows ARM64](https://github.com/untrod/apeir/actions/runs/47638221410/artifacts/15984985482) | `e483f0e414d2bf72b0a39121959dd210fccd62fb` | 2026-12-20 11:11 |
 
-Each row gives the source embedded in that package. These are expiring Actions
+Each row gives the source embedded in that package. The Windows candidate and
+Source Preview use the same file tree. The ZIP downloads are expiring Actions
 artifacts. Public GitHub Releases are pending.
 
 <details>
@@ -223,19 +224,19 @@ The Windows file hashes below apply after extraction:
 
 | File | SHA-256 |
 | --- | --- |
-| `APEIR_0.1.0-rc1_x64-setup.exe` | `784de3ecb52854bb0e722a0e3a7210362b933972a4f5b5a09320c025734c7e8d` |
-| `APEIR-Portable-0.1.0-rc1-windows-x64.zip` | `8dde8ea97cbb3e05441728f27d5b9e2c4a236b1b3635a6d1163fc5fa26a428cd` |
-| `APEIR_0.1.0-rc1_arm64-setup.exe` | `680b876820150694655131c1b6e833fe83ff13ef0076545e71b28180011681de` |
-| `APEIR-Portable-0.1.0-rc1-windows-arm64.zip` | `3ff53f5f30859947ad4ff438f089885fbf2be1e3a6d21841bf063951fca93000` |
+| `APEIR_0.1.0-rc1_x64-setup.exe` | `d21217e196c61ea23a02c63bcd0457e2b743328ed1c230e09fcb98980724cdfe` |
+| `APEIR-Portable-0.1.0-rc1-windows-x64.zip` | `2560de44d762d14d913856cc03fd1bf8f67a045b45af3cbdd9b5ebc1e0ab401e` |
+| `APEIR_0.1.0-rc1_arm64-setup.exe` | `4c2e55243eb079a2c3486af260ca7231435a3f929e015711594eb5019c008c1b` |
+| `APEIR-Portable-0.1.0-rc1-windows-arm64.zip` | `e068d68f974d1d8774abbd1026d82b0b56d0ad31091a44b162a45fe6ae042c03` |
 
 Outer artifact ZIP hashes, before extraction:
 
 | Artifact | SHA-256 |
 | --- | --- |
-| Runtime | `c8fb98c79c54de5d5b94bdb7de9e81018511a86dd15957e81f834808f47b64fe` |
-| Browser Studio | `c5feead0e142e4c0b21de3ea71b7eda720a8d48389eda6259c9a307508be9c94` |
-| Windows x64 | `ff1bfcf867866a728a252d2eee3e4915f84197fb74777d322569c57336fa4624` |
-| Windows ARM64 | `b69782dbf25ce13079213ace847f154cff0ce5f994548fc6497e96f9efc7b042` |
+| Runtime | `8a8909c88dfd0a4e7bea45f77b4316370855c11cf6f459a740d2515736b09a61` |
+| Browser Studio | `4012139c364b4f59975f4eab78e13755ad8e9e7e88250ae96ea0277067fc7d76` |
+| Windows x64 | `2c4d592d6ba7317b3adbaf89be050fb33d47effc8b6e78500cdcdd99e01feb06` |
+| Windows ARM64 | `532b9f8a947605e4de17b4d3aa95a67315de1c7d7df708887f128c6ef0845e47` |
 
 Stop on a checksum mismatch. Build verification and platform test records are
 kept in [Engineering Review](../../acceptance/ENGINEERING_REVIEW.md);

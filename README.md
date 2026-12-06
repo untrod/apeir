@@ -18,8 +18,8 @@ A local-first workspace for models, code and workflows.
 APEIR is open source. Studio brings project files, conversations and visual workflows together.
 Review changes before applying them, and keep a record of what ran.
 
-[**⬇ Windows x64**](https://github.com/untrod/apeir/actions/runs/46463797071/artifacts/15404149048) ·
-[**Windows ARM64**](https://github.com/untrod/apeir/actions/runs/46464423237/artifacts/15406426349) ·
+[**⬇ Windows x64**](https://github.com/untrod/apeir/actions/runs/47638221637/artifacts/15984737310) ·
+[**Windows ARM64**](https://github.com/untrod/apeir/actions/runs/47638221410/artifacts/15984985482) ·
 [**Source Preview**](docs/operations/getting-started/QUICK_START.md#source-preview) ·
 [**Quick Start**](docs/operations/getting-started/QUICK_START.md) ·
 [**Documentation**](docs/README.md) · [简体中文](README.zh-CN.md)
@@ -55,10 +55,10 @@ Already using [GitHub CLI](https://cli.github.com/)? Download and verify the x64
 installer in PowerShell:
 
 ```powershell
-gh run download 46463797071 --repo untrod/apeir --name windows-x64-native-development-build --dir .\apeir-rc1-x64
+gh run download 47638221637 --repo untrod/apeir --name windows-x64-native-development-build --dir .\apeir-rc1-x64
 if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
 $setup = '.\apeir-rc1-x64\APEIR_0.1.0-rc1_x64-setup.exe'
-$expected = '784de3ecb52854bb0e722a0e3a7210362b933972a4f5b5a09320c025734c7e8d'
+$expected = 'd21217e196c61ea23a02c63bcd0457e2b743328ed1c230e09fcb98980724cdfe'
 if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 Write-Host 'Verified. Open the installer when ready.'
 ```
