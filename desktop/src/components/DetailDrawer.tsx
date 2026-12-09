@@ -17,6 +17,7 @@ import {
   inspectWork,
   subscribeRunEvents,
   testModel,
+  type RunEventStatus,
 } from "../lib/api";
 import { useRuntimeConfigVersion, type RuntimeEventEnvelope } from "../store";
 import { mergeRecentActivity } from "../lib/runtimeActivity";
@@ -141,7 +142,7 @@ function WorkDetails({ runId, suspended, onNavigate }: { runId: string; suspende
   const loader = useCallback(() => inspectWork(runId), [runId]);
   const { data, loading, error, reload } = useAsync(loader);
   const [events, setEvents] = useState<RuntimeEventEnvelope[]>([]);
-  const [connection, setConnection] = useState<"connecting" | "live" | "reconnecting">("connecting");
+  const [connection, setConnection] = useState<"connecting" | RunEventStatus>("connecting");
   const [finished, setFinished] = useState(false);
   const [technical, setTechnical] = useState(false);
   const [context, setContext] = useState(false);
@@ -162,7 +163,13 @@ function WorkDetails({ runId, suspended, onNavigate }: { runId: string; suspende
         setFinished(true);
         if (!recordedTerminal) reload();
       }
-    }, { afterSequence: cursor.current, follow: !recordedTerminal, onStatus: setConnection });
+    }, {
+      afterSequence: cursor.current, follow: !recordedTerminal, waitForCreation: false,
+      onStatus: status => {
+        setConnection(status);
+        if (status === "unavailable") { cursor.current = 0; setEvents([]); }
+      },
+    });
     return () => subscription.close();
   }, [available, finished, recordedTerminal, reload, runId, suspended]);
 

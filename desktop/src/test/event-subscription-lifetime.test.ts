@@ -125,6 +125,18 @@ describe("run event connection feedback", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it("reports unavailable activity for an existing Work without retrying denied reads", async () => {
+    const rejected = { ok: false, error: { code: "NOUS_NOT_FOUND", message: "Run is unavailable" } };
+    const fetcher = vi.fn().mockImplementation(async () => new Response(JSON.stringify(rejected), { status: 404 }));
+    vi.stubGlobal("fetch", fetcher);
+    const onStatus = vi.fn(), onPage = vi.fn();
+    subscribeRunEvents("original-work", onPage, { waitForCreation: false, onStatus });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(onPage).not.toHaveBeenCalled();
+    expect(onStatus.mock.calls).toEqual([["unavailable"]]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a failed read and recovery without submitting any task", async () => {
     const fetcher = vi.fn().mockRejectedValueOnce(new Error("private transport detail")).mockResolvedValue(response());
     vi.stubGlobal("fetch", fetcher);

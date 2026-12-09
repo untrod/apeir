@@ -22,7 +22,7 @@ import {
   fetchRunEvents,
   getConfig,
   runPrompt, savedMemoryRequest, type MemorySuggestion,
-  subscribeRunEvents, submitWork,
+  subscribeRunEvents, submitWork, type RunEventStatus,
 } from "../lib/api";
 import {
   RuntimeCard, TaskCard, ApprovalCard, VerificationCard, ArtifactCard, PlanCard,
@@ -252,7 +252,7 @@ function ChatSession({
   const workSubmission = useRef<OriginalRequest | null>(null);
   const workBusy = useRef(false);
   const recoveryInFlight = useRef(false);
-  const [eventConnection, setEventConnection] = useState<"connecting" | "live" | "reconnecting">("connecting");
+  const [eventConnection, setEventConnection] = useState<"connecting" | RunEventStatus>("connecting");
   const [activityHistory, setActivityHistory] = useState<{ runId: string; events: RuntimeEventEnvelope[]; loading: boolean; error: boolean } | null>(null);
   const historyRequest = useRef(0);
   const [contextView, setContextView] = useState<{ runId: string; controller: string } | null>(null);

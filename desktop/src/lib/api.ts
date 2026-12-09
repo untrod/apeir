@@ -1470,10 +1470,12 @@ export function subscribeRuntimeEvents(
   return { close, lastEventId: () => lastEventId };
 }
 
+export type RunEventStatus = "live" | "reconnecting" | "unavailable";
+
 export function subscribeRunEvents(
   runId: string,
   onEvents: (events: RuntimeEventEnvelope[]) => void,
-  options: { intervalMs?: number; afterSequence?: number; follow?: boolean; onStatus?: (status: "live" | "reconnecting") => void } = {},
+  options: { intervalMs?: number; afterSequence?: number; follow?: boolean; waitForCreation?: boolean; onStatus?: (status: RunEventStatus) => void } = {},
 ) {
   let active = true;
   let timer: number | undefined;
@@ -1510,10 +1512,15 @@ export function subscribeRunEvents(
       options.onStatus?.("live");
       if (options.follow === false && nextDelay !== 0) close();
     } catch (error) {
-      // The reader may start just before the POST creates its Run.
-      if (current() && !controller.signal.aborted && (runSeen || !(error instanceof ApiError && error.code === "NOUS_NOT_FOUND"))) {
-        options.onStatus?.("reconnecting");
+      if (!current() || controller.signal.aborted) return;
+      const code = error instanceof ApiError ? error.code : "";
+      if (code === "NOUS_NOT_FOUND" && !runSeen && options.waitForCreation !== false) return;
+      if (["NOUS_NOT_FOUND", "NOUS_FORBIDDEN", "NOUS_UNAUTHORIZED", "NOUS_UNAUTHENTICATED"].includes(code)) {
+        close();
+        options.onStatus?.("unavailable");
+        return;
       }
+      options.onStatus?.("reconnecting");
     } finally {
       pending = undefined;
       if (current() && isPageVisible()) timer = window.setTimeout(poll, nextDelay);

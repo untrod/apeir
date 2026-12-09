@@ -2,13 +2,14 @@ import React from "react";
 import { btnSecondary, colors, radius, space, typo } from "../design";
 import { runtimeActivityLabel, summarizeRuntimeActivity } from "../lib/runtimeActivity";
 import { measuredUsage } from "../lib/usageAccounting";
+import type { RunEventStatus } from "../lib/api";
 import type { RuntimeEventEnvelope } from "../store";
 
-export function RuntimeActivity({ runId, events, running, connection, locale = "en", inspect }: { runId: string; events: RuntimeEventEnvelope[]; running: boolean; connection: "connecting" | "live" | "reconnecting"; locale?: "en" | "zh"; inspect: () => void }) {
+export function RuntimeActivity({ runId, events, running, connection, locale = "en", inspect }: { runId: string; events: RuntimeEventEnvelope[]; running: boolean; connection: "connecting" | RunEventStatus; locale?: "en" | "zh"; inspect: () => void }) {
   const summary = summarizeRuntimeActivity(events, locale);
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
   const fields = ["provider_id", "model_id", "requested_model_id", "tool", "tool_call_id", "capability_id", "execution_scope", "agent_invocation_id", "usage_request_id", "receipt_id", "proposal_id", "approval_request_id"];
-  const headline = summary.current || (running
+  const headline = connection === "unavailable" ? t("Activity unavailable for this session", "当前会话无法查看执行动态") : summary.current || (running
     ? t("One sec. Waiting for the first event…", "先等一拍，正在等第一条执行记录…")
     : t("No recorded activity", "暂无执行记录"));
 
@@ -21,7 +22,7 @@ export function RuntimeActivity({ runId, events, running, connection, locale = "
       background: colors.surface,
       fontSize: typo.xs,
     }}>
-      <div style={{ color: colors.textSecondary, fontSize: typo.xs }}>{running ? t("Live activity", "实时动态") : t("Activity", "执行动态")}</div>
+      <div style={{ color: colors.textSecondary, fontSize: typo.xs }}>{running && connection !== "unavailable" ? t("Live activity", "实时动态") : t("Activity", "执行动态")}</div>
       <div role={running ? "status" : undefined} style={{ display: "flex", alignItems: "baseline", gap: space.sm, marginTop: 4, overflowWrap: "anywhere" }}>
         <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: colors.accent, flexShrink: 0 }} />
         <strong style={{ color: colors.text }}>{headline}</strong>
