@@ -323,6 +323,8 @@ def test_model_deliberator_maps_native_patch_call_to_action_envelope(
     request = facade.requests[0]
     assert request.metadata["work_phase"] == "ACT"
     assert request.metadata["tool_choice"] == "auto"
+    assert request.operation.value == "tool_calling"
+    assert not request.response_schema
     assert [item["function"]["name"] for item in request.tools] == ["patch_file"]
     payload = json.loads(request.messages[1]["content"])
     assert payload["execution_progress"] == {
@@ -407,6 +409,7 @@ def test_model_deliberator_requires_shell_start_after_workspace_change(
     assert decision.phase == "VERIFY"
     assert decision.tool_name == "shell_start"
     assert facade.requests[0].metadata["tool_choice"] == "auto"
+    assert not facade.requests[0].response_schema
 
 
 def test_model_deliberator_does_not_advance_after_noop_patch(tmp_path):

@@ -22,6 +22,10 @@ def list_provider_summaries() -> list[dict[str, Any]]:
     from pathlib import Path
     from urllib.parse import urlsplit
 
+    from nous_runtime.cli.provider_experience import (
+        executable_capabilities,
+        normalize_capability_mapping,
+    )
     from nous_runtime.project.workspace import find_workspace
     from nous_runtime.provider.registry import registry
 
@@ -88,6 +92,24 @@ def list_provider_summaries() -> list[dict[str, Any]]:
                     config.get("credential_ref") or config.get("api_key_env")
                 ),
             }
+            kind = str(config.get("kind") or "openai-compatible")
+            if executable_capabilities(kind, ("model.tool",)):
+                configured = config.get("capability_mapping")
+                if not isinstance(configured, list):
+                    configured = config.get("executable_capabilities")
+                if not isinstance(configured, list):
+                    configured = ["model.reason", "model.code"]
+                mappings = config.get("capability_models")
+                if isinstance(mappings, dict) and any(
+                    isinstance(model, str)
+                    and model.strip()
+                    and "model.tool" in normalize_capability_mapping((capability,))
+                    for capability, model in mappings.items()
+                ):
+                    configured = [*configured, "model.tool"]
+                item["configuration"]["capabilities"] = list(
+                    normalize_capability_mapping(configured)
+                )
         return list(summaries.values())
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
         raise ValueError(

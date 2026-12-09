@@ -1768,6 +1768,7 @@ test("Settings lists saved model connections and preserves them after reload wit
   await connections.getByLabel("Name", { exact: true }).fill("Settings reference");
   await connections.getByLabel("Endpoint", { exact: true }).fill("http://127.0.0.1:9/v1");
   await connections.getByLabel("Vendor model ID", { exact: true }).fill("settings-model-demo");
+  await connections.getByRole("checkbox", { name: "This model supports tool calling" }).check();
   await connections.getByRole("button", { name: "Save Provider", exact: true }).click();
   await expect(connections.getByRole("button", { name: "Edit settings-quickstart" })).toBeVisible();
   await expect(connections.getByText("settings-model-demo · http://127.0.0.1:9/v1")).toBeVisible();
@@ -1783,8 +1784,18 @@ test("Settings lists saved model connections and preserves them after reload wit
   const configuration = JSON.parse(await readFile(join(runtimes[0].directory, ".nous", "providers.json"), "utf8"));
   expect(configuration["settings-quickstart"].model).toBe("settings-model-demo");
   expect(configuration["settings-quickstart"].credential_ref).toBe("");
+  expect(configuration["settings-quickstart"].capability_mapping).toContain("model.tool");
+  await saved.getByRole("button", { name: "Edit settings-quickstart" }).click();
+  await saved.getByText("Connection settings", { exact: true }).click();
+  const tools = saved.getByRole("checkbox", { name: "This model supports tool calling" });
+  await expect(tools).toBeChecked();
+  await tools.uncheck();
+  await saved.getByRole("button", { name: "Save Provider", exact: true }).click();
+  await expect(saved.getByRole("button", { name: "Edit settings-quickstart" })).toBeVisible();
+  const updated = JSON.parse(await readFile(join(runtimes[0].directory, ".nous", "providers.json"), "utf8"));
+  expect(updated["settings-quickstart"].capability_mapping).not.toContain("model.tool");
   expect(inference).toEqual([]);
-  await info.attach("settings-model-connection-acceptance", { body: JSON.stringify({ scope: "actual model-disabled Runtime HTTP and Chromium; not native credential or live inference qualification", configured_model: "settings-model-demo", saved_profile: true, reload_restored: true, inference_requests: inference.length, kernel_traversed: false }), contentType: "application/json" });
+  await info.attach("settings-model-connection-acceptance", { body: JSON.stringify({ scope: "actual model-disabled Runtime HTTP and Chromium; not native credential or live inference qualification", configured_model: "settings-model-demo", saved_profile: true, reload_restored: true, tool_calling_can_be_removed: true, inference_requests: inference.length, kernel_traversed: false }), contentType: "application/json" });
 });
 
 test("Remember me reviews explicit suggestions and persists local controls", async ({ page }, info) => {

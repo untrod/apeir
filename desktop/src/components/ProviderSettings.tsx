@@ -9,9 +9,9 @@ import "./ProviderSettings.css";
 
 const credentialReference = /^env:[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 
-type SavedConfiguration = { name: string; api_base_url: string; model: string; has_reference: boolean };
+type SavedConfiguration = { name: string; api_base_url: string; model: string; has_reference: boolean; capabilities?: string[] };
 type ProviderSummary = { id: string; name: string; health?: { status?: string }; configuration?: SavedConfiguration };
-type Draft = { id: string; name: string; endpoint: string; model: string; credential: string; clearCredential: boolean; original?: SavedConfiguration };
+type Draft = { id: string; name: string; endpoint: string; model: string; credential: string; clearCredential: boolean; toolCalling: boolean; original?: SavedConfiguration };
 
 /** Presentation over the existing Provider lifecycle; credentials remain references. */
 export function ProviderSettings({ locale = "en", models, modelsReady = true, onChanged, onOpenApprovals, onOpenCredentials, onDraftChange, preferredCredential, setupCredential }: {
@@ -52,7 +52,8 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
     const rows = await api<ProviderSummary[]>("/api/v1/providers");
     current();
     if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" || typeof row.name !== "string" || row.configuration && (
-      typeof row.configuration !== "object" || [row.configuration.name, row.configuration.api_base_url, row.configuration.model].some(value => typeof value !== "string") || typeof row.configuration.has_reference !== "boolean"
+      typeof row.configuration !== "object" || [row.configuration.name, row.configuration.api_base_url, row.configuration.model].some(value => typeof value !== "string") || typeof row.configuration.has_reference !== "boolean" ||
+      (row.configuration.capabilities !== undefined && (!Array.isArray(row.configuration.capabilities) || row.configuration.capabilities.some(value => typeof value !== "string")))
     )) || new Set(rows.map(row => row.id)).size !== rows.length) {
       throw new Error("Provider metadata is unavailable.");
     }
@@ -114,7 +115,7 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
     setResult(null);
     const profileId = availableProviderId(id, providers);
     setAdding(false);
-    setTemplateId(id); setDraft({ id: profileId, name: preset?.displayName || "", endpoint: preset?.defaultBaseUrl || "", model: preset ? defaultModelAssignments(id, ["chat"]).chat || "" : "", credential, clearCredential: false });
+    setTemplateId(id); setDraft({ id: profileId, name: preset?.displayName || "", endpoint: preset?.defaultBaseUrl || "", model: preset ? defaultModelAssignments(id, ["chat"]).chat || "" : "", credential, clearCredential: false, toolCalling: preset?.supportedCapabilities.includes("tool_calling") ?? false });
     setRemoving(""); setError(""); setMessage("");
   }, [providers]);
   useEffect(() => {
@@ -160,6 +161,12 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
         if (!draft.original || value !== draft.original[key as keyof SavedConfiguration]) changes[key] = value;
       }
       if (draft.credential || draft.clearCredential || !draft.original) changes.credential_ref = draft.clearCredential ? "" : draft.credential;
+      const savedCapabilities = draft.original?.capabilities;
+      if (savedCapabilities && draft.toolCalling !== savedCapabilities.includes("model.tool")) {
+        changes.capabilities = draft.toolCalling
+          ? [...savedCapabilities, "model.tool"]
+          : savedCapabilities.filter(capability => capability !== "model.tool");
+      }
       if (!Object.keys(changes).length) { setMessage(t("No configuration changes.", "配置没有变化。")); return; }
       // Validation does no inference; mutation remains a separately governed request.
       if (!draft.original) {
@@ -170,7 +177,10 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
           api_base_url: draft.endpoint.trim(),
           model: draft.model.trim(),
           credential_ref: draft.credential,
-          capabilities: preset?.supportedCapabilities || ["chat"],
+          capabilities: [
+            ...(preset?.supportedCapabilities || ["chat"]).filter(capability => capability !== "tool_calling"),
+            ...(draft.toolCalling ? ["tool_calling"] : []),
+          ],
         }, current);
       } else {
         await governedStudioMutation(`/api/v1/providers/${encodeURIComponent(draft.id)}`, changes, current, "PATCH");
@@ -264,7 +274,11 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
         {draftField("id", "Provider ID", "服务商 ID")}
         {!localTemplate && nativeKeyPicker && draftField("credential", "Credential reference", "凭据引用")}
         {localTemplate && draftField("credential", "Optional credential reference", "可选凭据引用")}
-        {draft.original && <label><input type="checkbox" checked={draft.clearCredential} disabled={busy} onChange={event => setDraft(previous => previous && ({ ...previous, clearCredential: event.target.checked }))} />{t("Clear saved credential reference", "清除已保存的凭据引用")}</label>}
+        {(!draft.original || draft.original.capabilities) && <label className="provider-checkbox">
+          <input type="checkbox" checked={draft.toolCalling} disabled={busy} onChange={event => setDraft(previous => previous && ({ ...previous, toolCalling: event.target.checked }))} />
+          {t("This model supports tool calling", "此模型支持工具调用")}
+        </label>}
+        {draft.original && <label className="provider-checkbox"><input type="checkbox" checked={draft.clearCredential} disabled={busy} onChange={event => setDraft(previous => previous && ({ ...previous, clearCredential: event.target.checked }))} />{t("Clear saved credential reference", "清除已保存的凭据引用")}</label>}
       </details>
       <div style={rowStyle}><button type="submit" disabled={busy} style={btnPrimary}>{t("Save Provider", "保存服务商")}</button><button type="button" disabled={busy} style={btnSecondary} onClick={() => setDraft(null)}>{t("Cancel editing", "取消编辑")}</button></div>
     </form>}
@@ -280,7 +294,7 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
       <span style={{ flex: 1 }}>{provider.name} <code>{provider.id}</code> · {t("Reported status", "报告状态")}: {typeof provider.health?.status === "string" ? provider.health.status : "UNKNOWN"}</span>
       <button style={btnSecondary} disabled={busy || !provider.configuration || !!draft} aria-label={`${t("Edit", "编辑")} ${provider.id}`} onClick={() => {
         const config = provider.configuration!;
-        setDraft({ id: provider.id, name: config.name, endpoint: config.api_base_url, model: config.model, credential: "", clearCredential: false, original: config }); setRemoving(""); setMessage(""); setResult(null);
+        setDraft({ id: provider.id, name: config.name, endpoint: config.api_base_url, model: config.model, credential: "", clearCredential: false, toolCalling: config.capabilities?.includes("model.tool") ?? false, original: config }); setRemoving(""); setMessage(""); setResult(null);
       }}>{t("Edit", "编辑")}</button>
       <button style={btnSecondary} disabled={busy || !!draft || !provider.configuration} aria-label={`${removing === provider.id ? t("Confirm remove", "确认移除") : t("Remove", "移除")} ${provider.id}`} onClick={() => remove(provider.id)}>{removing === provider.id ? t("Confirm remove", "确认移除") : t("Remove", "移除")}</button>
       {provider.configuration && <small style={{ width: "100%" }}>{provider.configuration.model || "UNKNOWN"} · {provider.configuration.api_base_url || "UNKNOWN"} · {provider.configuration.has_reference ? t("Reference saved", "引用已保存") : t("No saved reference", "无已保存引用")}</small>}

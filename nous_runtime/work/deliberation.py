@@ -172,13 +172,23 @@ class ModelWorkDeliberator:
     def __call__(self, context: WorkContext) -> WorkDecision:
         progress = _execution_progress(context)
         phase = str(progress["phase"])
+        native_tools = self._native_action_tools(context, progress)
+        output_instructions = (
+            "Return exactly one native tool call. Use the supplied tool name "
+            "and argument schema. Do not return a JSON decision or prose. "
+            if native_tools
+            else "Return one bounded JSON object that conforms to the supplied "
+            "decision schema. Return only its top-level fields and do not "
+            "copy the input work, catalogs, or schema into the response. "
+        )
         payload = {
             "work": _decision_context(context),
             "execution_progress": progress,
             "tool_capability_catalog": list(self.tool_capabilities),
             "available_tools": [self._tool_summary(item) for item in self.tools],
-            "decision_schema": _DECISION_SCHEMA,
         }
+        if not native_tools:
+            payload["decision_schema"] = _DECISION_SCHEMA
         serialized_payload = _encode_decision_payload(payload)
         uncompacted_size = len(serialized_payload)
         if uncompacted_size > _DECISION_EVIDENCE_COMPACTION_THRESHOLD:
@@ -200,10 +210,13 @@ class ModelWorkDeliberator:
                 confidence="high",
                 phase="WAIT",
             )
-        native_tools = self._native_action_tools(context, progress)
         request = GatewayRequest(
             request_id=f"modelreq_{uuid.uuid4().hex}",
-            operation=GatewayOperation.STRUCTURED_OUTPUT,
+            operation=(
+                GatewayOperation.TOOL_CALLING
+                if native_tools
+                else GatewayOperation.STRUCTURED_OUTPUT
+            ),
             execution=GatewayExecutionContext(
                 task_id=str(context.goal.get("goal_id") or context.run_id),
                 agent_id="agent.apeir.work",
@@ -214,11 +227,8 @@ class ModelWorkDeliberator:
                 {
                     "role": "system",
                     "content": (
-                        "You are the APEIR Work controller. Return one bounded JSON "
-                        "object that conforms to the supplied decision schema; do not "
-                        "return prose or hidden reasoning. Return only the top-level "
-                        "decision fields defined by decision_schema; do not copy the "
-                        "input work, catalogs, or schema into the response. A replan "
+                        f"You are the APEIR Work controller. {output_instructions}"
+                        "Do not return hidden reasoning. A replan "
                         "requires plan_revision_required=true and a nonempty "
                         "replacement_steps DAG with unique step_id values; otherwise "
                         "ask_user or continue with an available action. Use only "
@@ -278,7 +288,7 @@ class ModelWorkDeliberator:
                     "content": serialized_payload,
                 },
             ),
-            response_schema=_DECISION_SCHEMA,
+            response_schema={} if native_tools else _DECISION_SCHEMA,
             tools=native_tools,
             required_capabilities=frozenset(
                 {"structured_output", "tool_calling"}

@@ -11,6 +11,7 @@
 .provider-settings td small { color:var(--nous-text-secondary); margin-top:3px; }
 .provider-settings .provider-advanced { padding-top:8px; border-top:1px solid var(--nous-border); }
 .provider-settings .provider-advanced > label { display:grid; gap:6px; margin-top:10px; }
+.provider-settings .provider-advanced > .provider-checkbox { display:flex; align-items:center; gap:8px; }
 .provider-settings :is(input,select,button):focus-visible { outline:2px solid var(--nous-border-focus); outline-offset:2px; }
 @media(pointer:coarse) { .provider-settings button { min-height:40px; } }
 .provider-response { white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; border:1px solid var(--nous-border); background:var(--nous-bg); border-radius:4px; line-height:1.5; }

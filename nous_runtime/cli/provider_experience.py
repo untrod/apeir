@@ -21,6 +21,7 @@ CAPABILITY_MAPPING = OrderedDict(
     (
         ("Reasoning", "model.reason"),
         ("Coding", "model.code"),
+        ("Tool calling", "model.tool"),
         ("Embedding", "model.embed"),
         ("Vision", "model.vision"),
         ("Speech", "model.transcribe"),
@@ -31,14 +32,22 @@ _EXECUTABLE_BY_KIND = {
     "openai-compatible": {
         "model.reason",
         "model.code",
+        "model.tool",
         "model.embed",
         "model.vision",
         "model.rerank",
     },
-    "ollama": {"model.reason", "model.code", "model.embed", "model.vision"},
+    "ollama": {
+        "model.reason",
+        "model.code",
+        "model.tool",
+        "model.embed",
+        "model.vision",
+    },
     "local-http": {
         "model.reason",
         "model.code",
+        "model.tool",
         "model.embed",
         "model.vision",
         "model.rerank",
@@ -46,6 +55,7 @@ _EXECUTABLE_BY_KIND = {
     "custom": {
         "model.reason",
         "model.code",
+        "model.tool",
         "model.embed",
         "model.vision",
         "model.rerank",
@@ -59,6 +69,13 @@ def normalize_capability_mapping(values: Iterable[str]) -> tuple[str, ...]:
     by_name = {
         name.lower(): capability for name, capability in CAPABILITY_MAPPING.items()
     }
+    by_name.update(
+        {
+            "chat": "model.reason",
+            "tool": "model.tool",
+            "tool_calling": "model.tool",
+        }
+    )
     by_id = set(CAPABILITY_MAPPING.values())
     result: list[str] = []
     for value in values:

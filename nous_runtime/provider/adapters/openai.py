@@ -14,6 +14,7 @@ from nous_runtime.provider.credentials import resolve_credential
 _SUPPORTED = {
     "model.reason",
     "model.code",
+    "model.tool",
     "model.embed",
     "model.vision",
     "model.rerank",
@@ -102,7 +103,12 @@ class OpenAIProvider(Provider):
             params,
             structured_output_mode=self.structured_output_mode,
         )
-        if capability_id in ("model.reason", "model.code", "model.vision"):
+        if capability_id in (
+            "model.reason",
+            "model.code",
+            "model.tool",
+            "model.vision",
+        ):
             body = self._with_persona(body, params)
         headers = {"Content-Type": "application/json"}
         if api_key:
