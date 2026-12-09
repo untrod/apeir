@@ -35,8 +35,13 @@ def test_unittest_requires_positive_complete_test_evidence(
 
 
 @pytest.fixture
-def command_receipt(tmp_path, monkeypatch):
+def command_receipt(tmp_path, monkeypatch, request):
     calls = []
+    passing = getattr(request, "param", "pass") == "pass"
+    output = "Ran 1 test in 0.01s\n\n" + (
+        "OK\n" if passing else "FAILED (failures=1)\n"
+    )
+    code = 0 if passing else 1
 
     def run(self, profile, **kwargs):
         calls.append((profile, kwargs))
@@ -48,7 +53,7 @@ def command_receipt(tmp_path, monkeypatch):
                 run_id=run_id,
                 event_type="command.output",
                 actor="developer.workbench",
-                payload={"stream": "stderr", "text": "Ran 1 test in 0.01s\n\nOK\n"},
+                payload={"stream": "stderr", "text": output},
             )
         )
         events.emit(
@@ -58,19 +63,24 @@ def command_receipt(tmp_path, monkeypatch):
                 actor="developer.workbench",
                 payload={
                     "profile": profile,
-                    "exit_code": 0,
-                    "ok": True,
+                    "exit_code": code,
+                    "ok": passing,
                     "input_snapshot_sha256": "a" * 64,
                 },
             )
         )
-        events.emit_state_change(run_id, RunState.COMPLETED)
+        events.emit_state_change(
+            run_id, RunState.COMPLETED if passing else RunState.FAILED
+        )
         return {
             "run_id": run_id,
-            "ok": True,
-            "exit_code": 0,
+            "ok": passing,
+            "exit_code": code,
+            "profile": profile,
+            "target": kwargs["target"],
+            "security_grade": "strong_vm",
             "stdout": "",
-            "stderr": "Ran 1 test in 0.01s\n\nOK\n",
+            "stderr": output,
             "input_snapshot_sha256": "a" * 64,
         }
 
@@ -272,6 +282,7 @@ def test_original_governance_approval_is_required_before_dispatch(
     )
 
 
+@pytest.mark.parametrize("command_receipt", ["pass", "fail"], indirect=True)
 def test_work_restores_the_original_test_approval_before_one_execution(
     tmp_path, monkeypatch, command_receipt
 ):
@@ -360,20 +371,50 @@ def test_work_restores_the_original_test_approval_before_one_execution(
     )
     assert pending.state is RunState.WAITING_FOR_APPROVAL and command_receipt == []
     broker.respond_legacy(request_id, "approve", _build_context(), gate=gate)
+    after_test = []
+
+    def decide_after_test(context):
+        result = next(
+            item["result"]
+            for item in reversed(context.recent_observations)
+            if item.get("tool") == "run_project_tests"
+        )
+        after_test.append(result["test_outcome"])
+        if result["test_outcome"] == "FAIL":
+            from nous_runtime.work.deliberation import _execution_progress
+
+            assert _execution_progress(context)["phase"] == "INSPECT"
+            return {
+                "status": "continue",
+                "summary": "Incorrectly retry the same tests",
+                "tool_name": "run_project_tests",
+                "tool_arguments": {"target": "./tests/", "timeout_seconds": 60},
+            }
+        return {"status": "ask_user", "summary": "Inspect original test receipt"}
+
     resumed = WorkHarness(tmp_path).resume(
         created.run_id,
-        deliberator=lambda _: {
-            "status": "blocked",
-            "summary": "Inspect original test receipt",
-        },
+        deliberator=decide_after_test,
         tools=tools,
     )
     assert len(command_receipt) == 1
     assert not resumed.pending_action
-    assert any(
-        item.get("tool") == "run_project_tests" and item.get("ok")
-        for item in resumed.observations
-    )
+    assert len(after_test) == 1
+    if after_test == ["FAIL"]:
+        assert resumed.state is RunState.WAITING_USER
+        assert "already failed" in resumed.goal.blocker
+        failed = [
+            item
+            for item in resumed.observations
+            if item.get("result", {}).get("test_outcome") == "FAIL"
+        ]
+        assert len(failed) == 1 and failed[0]["ok"] is False
+    else:
+        assert after_test == ["PASS"]
+        assert any(
+            item.get("tool") == "run_project_tests" and item.get("ok")
+            for item in resumed.observations
+        )
     assert resumed.artifacts
     from nous_runtime.api.routes import handle_list_artifacts
 

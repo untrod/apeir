@@ -362,13 +362,13 @@ class AgentLoop:
                 },
             )
 
-            patch_recovery_read = self._failed_patch_recovery_read(
+            fresh_validation_read = self._failed_validation_needs_read(
                 snapshot,
                 decision,
             )
             covered = (
                 None
-                if patch_recovery_read
+                if fresh_validation_read
                 else self._covered_file_read(snapshot, decision)
             )
             if covered is not None:
@@ -383,9 +383,18 @@ class AgentLoop:
             if retry_block is not None:
                 return self._block_web_retry(snapshot, decision, retry_block)
 
+            if self._repeat_failed_project_test(snapshot, decision):
+                reason = "The same project tests already failed. Review the original result and apply a reviewed correction before rerunning them."
+                snapshot.goal.wait_for_user(reason)
+                snapshot.state = RunState.WAITING_USER
+                self.harness.checkpoint_agent(snapshot, resume=False)
+                return self.harness.persist_progress(
+                    snapshot, "work.waiting_user", {"summary": reason}
+                )
+
             duplicate = (
                 None
-                if patch_recovery_read
+                if fresh_validation_read
                 else self._successful_read_action(snapshot, decision, tools)
             )
             if duplicate is not None:
@@ -463,6 +472,7 @@ class AgentLoop:
 
             if (
                 self._awaiting_action_transition(snapshot)
+                and not fresh_validation_read
                 and decision.tool_name != "patch_file"
                 and not self._decision_can_add_evidence(snapshot, decision, tools)
             ):
@@ -1150,6 +1160,7 @@ class AgentLoop:
                 },
             )
             return
+        confirmed_test_failure = None
         if (
             invocation_status == "completed"
             and not ok
@@ -1162,7 +1173,28 @@ class AgentLoop:
             if not original_dispatch_refused(
                 tools, snapshot, decision.tool_name, decision.tool_arguments, normalized
             ):
-                normalized["recovery_required"] = True
+                if (
+                    capability_id == "project.run_tests"
+                    and decision.tool_name == "run_project_tests"
+                    and normalized.get("test_outcome") == "FAIL"
+                    and not self._effect_outcome_requires_recovery(
+                        effect_class, normalized
+                    )
+                ):
+                    # The same receipt checks used by explicit recovery require a
+                    # durable original observation before they admit a known failure.
+                    self.harness.persist_progress(
+                        snapshot,
+                        "work.test.result.recorded",
+                        {"test_run_id": normalized.get("run_id")},
+                    )
+                    if snapshot.state is not RunState.EXECUTING:
+                        return
+                    confirmed_test_failure = (
+                        self.harness._completed_readonly_test_failure(snapshot, tools)
+                    )
+                if confirmed_test_failure is None:
+                    normalized["recovery_required"] = True
         if self._effect_outcome_requires_recovery(effect_class, normalized):
             reason = (
                 f"tool {decision.tool_name} has an uncertain effect outcome; "
@@ -1185,9 +1217,14 @@ class AgentLoop:
             return
         snapshot.pending_action.clear()
         snapshot.state = RunState.OBSERVING
-        snapshot.reanalysis_reason = (
-            "" if ok else f"tool {decision.tool_name} failed; analyze before retrying"
-        )
+        if confirmed_test_failure is not None:
+            snapshot.reanalysis_reason = "The original read-only tests failed. Inspect the failure and propose a correction before testing again."
+        else:
+            snapshot.reanalysis_reason = (
+                ""
+                if ok
+                else f"tool {decision.tool_name} failed; analyze before retrying"
+            )
         self.harness.persist_progress(
             snapshot,
             "work.observing",
@@ -1197,6 +1234,14 @@ class AgentLoop:
                 "ok": ok,
                 **(recorded_file_read(decision.tool_name, normalized) if ok else {}),
                 **({"skill_id": loaded_skill_id} if loaded_skill_id else {}),
+                **(
+                    {
+                        "test_run_id": confirmed_test_failure["run_id"],
+                        "test_outcome": "FAIL",
+                    }
+                    if confirmed_test_failure is not None
+                    else {}
+                ),
                 "error": str(normalized.get("error") or "")[:500],
             },
         )
@@ -1384,6 +1429,8 @@ class AgentLoop:
 
         if decision.tool_name != "read_file":
             return None
+        from nous_runtime.work.deliberation import _DECISION_EVIDENCE_EXCERPT
+
         path = cls._normalize_workspace_path(decision.tool_arguments.get("path"))
         if not path:
             return None
@@ -1433,7 +1480,10 @@ class AgentLoop:
                 and covered_start <= requested_start
                 and covered_end >= requested_end
             )
-            if exact or range_covered:
+            if exact or (
+                range_covered
+                and len(str(result.get("content") or "")) <= _DECISION_EVIDENCE_EXCERPT
+            ):
                 return {
                     "observation": observation,
                     "path": path,
@@ -1556,11 +1606,11 @@ class AgentLoop:
         return False
 
     @staticmethod
-    def _failed_patch_recovery_read(
+    def _failed_validation_needs_read(
         snapshot: WorkSnapshot,
         decision: WorkDecision,
     ) -> bool:
-        """Allow one fresh source read after a failed exact-context patch."""
+        """Allow one fresh read after a failed exact-context patch or project test."""
 
         if decision.tool_name != "read_file":
             return False
@@ -1573,6 +1623,14 @@ class AgentLoop:
                 continue
             if observation.get("tool") == "read_file" and observation.get("ok") is True:
                 return False
+            if (
+                observation.get("tool") == "run_project_tests"
+                and observation.get("ok") is False
+            ):
+                result = observation.get("result")
+                return (
+                    isinstance(result, Mapping) and result.get("test_outcome") == "FAIL"
+                )
             if observation.get("tool") == "patch_file":
                 result = observation.get("result")
                 error = (
@@ -1583,6 +1641,46 @@ class AgentLoop:
                 return (
                     observation.get("ok") is False
                     and "context must match exactly once" in error.casefold()
+                )
+        return False
+
+    def _repeat_failed_project_test(
+        self, snapshot: WorkSnapshot, decision: WorkDecision
+    ) -> bool:
+        if (
+            decision.status is not DecisionStatus.CONTINUE
+            or decision.tool_name != "run_project_tests"
+        ):
+            return False
+        from nous_runtime.capability.runtime_executor import (
+            project_test_arguments,
+            RuntimeCapabilityError,
+        )
+        from nous_runtime.work.deliberation import _recorded_project_test
+        from pathlib import PurePosixPath
+
+        try:
+            arguments = project_test_arguments(decision.tool_arguments)
+            target = PurePosixPath(
+                (arguments["target"].strip() or "tests").replace("\\", "/")
+            ).as_posix()
+        except RuntimeCapabilityError:
+            return False
+        for observation in reversed(snapshot.observations):
+            result = observation.get("result")
+            if observation.get("kind") != "tool" or not isinstance(result, Mapping):
+                continue
+            if observation.get("ok") is True and self._changed_paths(result):
+                return False
+            if (
+                observation.get("tool") == "run_project_tests"
+                and result.get("target") == target
+            ):
+                return observation.get("ok") is False and _recorded_project_test(
+                    self.harness.context_for(snapshot),
+                    observation,
+                    (),
+                    expected_outcome="FAIL",
                 )
         return False
 

@@ -1,3 +1,11 @@
+import type { RuntimeEventEnvelope } from "../store";
+
+export function mergeRecentActivity(current: RuntimeEventEnvelope[], incoming: RuntimeEventEnvelope[]): RuntimeEventEnvelope[] {
+  const events = new Map(current.map(event => [event.event_id, event]));
+  for (const event of incoming) if (!events.has(event.event_id)) events.set(event.event_id, event);
+  return [...events.values()].sort((a, b) => a.sequence - b.sequence).slice(-80);
+}
+
 export interface ActivityEvent {
   event_type?: string;
   payload?: Record<string, unknown>;
@@ -29,6 +37,9 @@ export function runtimeActivityLabel(event: ActivityEvent, locale: ActivityLocal
   const path = textField(payload.path);
   const started = (name: string) => t(`Calling ${name}`, `开始调用 ${name}`);
   const result = () => {
+    if (tool === "run_project_tests" && payload.test_outcome === "FAIL") {
+      return t("Project tests failed · reviewing the failure", "项目测试失败 · 正在分析失败原因");
+    }
     const skill = textField(payload.skill_id);
     if (payload.ok === true && tool === "skill_load" && skill) {
       return t(`Loaded skill ${skill}`, `已载入技能 ${skill}`);
@@ -93,8 +104,10 @@ export function runtimeActivityLabel(event: ActivityEvent, locale: ActivityLocal
     case "approval.requested": return t("Waiting for approval", "等你审批");
     case "work.approval.granted": return t("Approval granted", "审批已通过");
     case "work.waiting_user": return t("Waiting for your input", "等你补充信息");
+    case "run.paused": return t("Work paused", "任务已暂停");
     case "work.resumed": return t("Original work resumed", "已恢复原任务");
     case "work.proposal.reconciled": return record(payload.verification).verdict === "MATCH" ? t("Reviewed changes matched the files", "文件与已审查的修改一致") : t("Original proposal checked", "已核对原提案");
+    case "work.test.reconciled": return t("Recovered the original failed test result", "已恢复原始测试失败记录");
     case "work.model.invalid": return t("Model response needs review · task paused", "模型响应需检查 · 任务已暂停");
     case "work.recovery.required": return t("Outcome uncertain · review original work", "结果不确定 · 请核对原任务");
     case "work.blocked": return t("Work blocked", "任务受阻");

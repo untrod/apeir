@@ -7,15 +7,17 @@ import * as runtimeApi from "../lib/api";
 import { toast } from "../components/Toast";
 
 afterEach(() => { sessionStorage.clear(); entityStore.clearStore(); });
-it("opens the original task in the existing Inspector instead of losing its identity", async () => {
+it("opens the original Work Run in the existing Inspector without a trace ID", async () => {
   entityStore.clearStore();
-  const task: Task = { id: "original-studio-work", run_id: "original-studio-work", trace_id: "original-studio-work", task_kind: "work", name: "Inspect original Work", status: "blocked", priority: "normal", steps: [], progress_pct: 0, cancellation_requested: false, recoverable: true, schema_version: "1.0.0", created_at: "2026-10-24T00:00:00Z", updated_at: "2026-10-24T00:00:00Z" };
+  const task: Task = { id: "original-studio-task", run_id: "original-studio-work", task_kind: "work", name: "Inspect original Work", status: "blocked", priority: "normal", steps: [], progress_pct: 0, cancellation_requested: false, recoverable: true, schema_version: "1.0.0", created_at: "2026-10-24T00:00:00Z", updated_at: "2026-10-24T00:00:00Z" };
   entityStore.reconcile({ tasks: { [task.id]: task } });
   const inspect = vi.fn(); const open = vi.fn();
   render(<StudioPanel locale="en" isVisible={() => true} updateConfig={vi.fn()} saveLayout={vi.fn()} type="tasks" inspect={inspect} open={open} onDraftChange={vi.fn()} onDraftSnapshot={vi.fn()} />);
-  fireEvent.click(await screen.findByText(task.name));
+  const row = await screen.findByRole("button", { name: /Inspect original Work/ });
+  fireEvent.keyDown(row, { key: "Enter" });
+  expect(row).toHaveAttribute("aria-expanded", "true");
   fireEvent.click(screen.getByRole("button", { name: "View Work Activity" }));
-  expect(inspect).toHaveBeenCalledWith({ kind: "task", taskId: task.id });
+  expect(inspect).toHaveBeenCalledWith({ kind: "work", runId: task.run_id });
   expect(open).not.toHaveBeenCalled();
 });
 

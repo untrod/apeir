@@ -544,9 +544,15 @@ test("Studio submits the same original Work only after independent approval", as
   expect(posted[0].read_only).toBe(true);
   await expect(draft).toHaveValue("");
   const read = page.waitForResponse(response => response.request().method() === "GET" && response.url().endsWith(`/api/v1/work/${original.data.work.run_id}`));
+  const activity = page.waitForResponse(response => response.ok() && response.url().includes(`/api/v1/runtime/runs/${original.data.work.run_id}/events?after_sequence=`));
   await chat.getByRole("button", { name: "Open original Work", exact: true }).click();
   expect((await (await read).json()).data.work.run_id).toBe(original.data.work.run_id);
   await expect(page.getByRole("heading", { name: "Original Work", exact: true })).toBeVisible();
+  const recorded = await (await activity).json();
+  expect(recorded.data.run_id).toBe(original.data.work.run_id);
+  expect(recorded.data.events.length).toBeGreaterThan(0);
+  await expect(page.getByRole("complementary", { name: "Detail inspector" }).getByRole("region", { name: "Run activity" })).toBeVisible();
+  expect(posted).toHaveLength(2);
 });
 
 test("Chat stops waiting without claiming backend cancellation or resubmitting the original Run", async ({ page }, info) => {

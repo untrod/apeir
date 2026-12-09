@@ -23,6 +23,7 @@ import { useTheme } from "../theme";
 
 interface TaskCenterProps {
   onTaskClick: (taskId: string) => void;
+  onWorkClick?: (runId: string) => void;
   onTraceClick: (traceId: string) => void;
   onConversationClick?: (conversationId: string) => void;
   onApprovalClick?: (requestId: string) => void;
@@ -32,7 +33,7 @@ export function TaskCenter(props: TaskCenterProps) {
   const version = useRuntimeConfigVersion();
   return <TaskCenterSession key={version} {...props} />;
 }
-function TaskCenterSession({ onTaskClick, onTraceClick, onConversationClick, onApprovalClick }: TaskCenterProps) {
+function TaskCenterSession({ onTaskClick, onWorkClick, onTraceClick, onConversationClick, onApprovalClick }: TaskCenterProps) {
   const { locale } = useTheme();
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
   const allTasks = useTasks();
@@ -96,7 +97,7 @@ function TaskCenterSession({ onTaskClick, onTraceClick, onConversationClick, onA
             <TaskRow
               key={task.id}
               task={task}
-              onTaskClick={onTaskClick}
+              onTaskClick={task.task_kind === "work" && onWorkClick ? () => onWorkClick(task.run_id || task.id) : onTaskClick}
               onTraceClick={onTraceClick}
               onConversationClick={onConversationClick}
               onApprovalClick={onApprovalClick}
@@ -158,7 +159,14 @@ function TaskRow({ task, onTaskClick, onTraceClick, onConversationClick, onAppro
   return (
     <div style={{ ...cardStyle, marginBottom: space.md }}>
       {/* Main row */}
-      <div style={{ display: "flex", alignItems: "center", gap: space.md, cursor: "pointer" }} onClick={() => setExpanded(!expanded)}>
+      <div role="button" tabIndex={0} aria-expanded={expanded}
+        style={{ display: "flex", alignItems: "center", gap: space.md, cursor: "pointer" }}
+        onClick={() => setExpanded(value => !value)}
+        onKeyDown={event => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          if (!event.repeat) setExpanded(value => !value);
+        }}>
         {/* Status dot */}
         <div style={{ width: 8, height: 8, borderRadius: "50%", background: st.dot, flexShrink: 0 }} />
 
@@ -250,11 +258,11 @@ function TaskRow({ task, onTaskClick, onTraceClick, onConversationClick, onAppro
           </div>}
           <div style={{ display: "flex", gap: space.sm, flexWrap: "wrap" }}>
             <button onClick={() => navigate(() => onTaskClick(task.id))} style={{ ...btnSecondary, fontSize: typo.xs, padding: `${space.xs} ${space.md}` }}>
-              View Details
+              {task.task_kind === "work" ? t("View Work Activity", "查看任务动态") : t("View Details", "查看详情")}
             </button>
-            {task.trace_id && (
-              <button onClick={() => navigate(() => task.task_kind === "work" ? onTaskClick(task.id) : onTraceClick(task.trace_id!))} style={{ ...btnSecondary, fontSize: typo.xs, padding: `${space.xs} ${space.md}` }}>
-                {task.task_kind === "work" ? "View Work Activity" : "View Trace"}
+            {task.trace_id && task.task_kind !== "work" && (
+              <button onClick={() => navigate(() => onTraceClick(task.trace_id!))} style={{ ...btnSecondary, fontSize: typo.xs, padding: `${space.xs} ${space.md}` }}>
+                {t("View Trace", "查看调用记录")}
               </button>
             )}
             {task.conversation_id && (

@@ -49,7 +49,7 @@ describe.each(subscriptions)("$name subscription lifetime", ({ open }) => {
     expect(fetcher).toHaveBeenCalledTimes(1); expect(receive).toHaveBeenCalledTimes(1);
     expect(sub.position()).toBe(original); expect(vi.getTimerCount()).toBe(0); sub.close();
   });
-  it("stops within a batch when its first callback closes the subscription", async () => {
+  it("stops delivery when the callback closes the subscription", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response([event("first", 1), event("second", 2)])));
     let sub!: ReturnType<typeof open>;
     const receive = vi.fn(() => sub.close()); sub = open(receive);
@@ -86,6 +86,57 @@ describe("global event history integrity", () => {
 });
 
 describe("run event connection feedback", () => {
+  it("delivers one update per page and drains recorded backlog with the original cursor", async () => {
+    const full = Array.from({ length: 200 }, (_, index) => event(`event_${index + 1}`, index + 1));
+    const fetcher = vi.fn().mockImplementation(async (url: string) => {
+      const after = new URL(url).searchParams.get("after_sequence");
+      const events = after === "0" ? full : after === "200" ? [event("last", 201)] : [];
+      return new Response(JSON.stringify({ ok: true, data: { events, next_after_sequence: events.at(-1)?.sequence ?? 201 } }));
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const onPage = vi.fn();
+    const sub = subscribeRunEvents("original-run", onPage, { intervalMs: 500 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(onPage.mock.calls.map(([rows]) => rows.length)).toEqual([200, 1]);
+    expect(sub.cursor()).toBe(201);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(onPage).toHaveBeenCalledTimes(2);
+    sub.close();
+  });
+
+  it("aborts a pending network read when the view closes", async () => {
+    const fetcher = vi.fn().mockReturnValue(new Promise(() => {}));
+    vi.stubGlobal("fetch", fetcher);
+    const sub = subscribeRunEvents("original-run", vi.fn());
+    const signal = fetcher.mock.calls[0][1].signal as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    sub.close();
+    expect(signal.aborted).toBe(true);
+  });
+
+  it("replays finished work once without a recurring poll", async () => {
+    const fetcher = vi.fn().mockResolvedValue(response());
+    vi.stubGlobal("fetch", fetcher);
+    const onPage = vi.fn();
+    const sub = subscribeRunEvents("finished-run", onPage, { follow: false });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(onPage).toHaveBeenCalledTimes(1);
+    expect(sub.cursor()).toBe(7);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports unavailable activity for an existing Work without retrying denied reads", async () => {
+    const rejected = { ok: false, error: { code: "NOUS_NOT_FOUND", message: "Run is unavailable" } };
+    const fetcher = vi.fn().mockImplementation(async () => new Response(JSON.stringify(rejected), { status: 404 }));
+    vi.stubGlobal("fetch", fetcher);
+    const onStatus = vi.fn(), onPage = vi.fn();
+    subscribeRunEvents("original-work", onPage, { waitForCreation: false, onStatus });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(onPage).not.toHaveBeenCalled();
+    expect(onStatus.mock.calls).toEqual([["unavailable"]]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a failed read and recovery without submitting any task", async () => {
     const fetcher = vi.fn().mockRejectedValueOnce(new Error("private transport detail")).mockResolvedValue(response());
     vi.stubGlobal("fetch", fetcher);

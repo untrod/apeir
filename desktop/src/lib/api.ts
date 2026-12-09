@@ -702,9 +702,11 @@ export const fetchInspectorCheckpoints = (limit = 8, keepLatestPerTask = 20) =>
     `/api/v1/inspector/checkpoints?limit=${limit}&keep_latest_per_task=${keepLatestPerTask}`,
   );
 export const fetchRuns = (limit = 20) => api("/api/v1/runtime/runs?limit=" + limit);
-export const fetchRunEvents = (runId: string, afterSequence = 0) =>
+const RUN_EVENTS_PAGE_SIZE = 200;
+export const fetchRunEvents = (runId: string, afterSequence = 0, signal?: AbortSignal) =>
   api<{ run_id: string; events: Partial<RuntimeEventEnvelope>[]; next_after_sequence: number }>(
-    `/api/v1/runtime/runs/${runId}/events?after_sequence=${afterSequence}&limit=200`,
+    `/api/v1/runtime/runs/${encodeURIComponent(runId)}/events?after_sequence=${afterSequence}&limit=${RUN_EVENTS_PAGE_SIZE}`,
+    { signal },
   );
 
 // Developer Platform
@@ -1468,17 +1470,24 @@ export function subscribeRuntimeEvents(
   return { close, lastEventId: () => lastEventId };
 }
 
+export type RunEventStatus = "live" | "reconnecting" | "unavailable";
+
 export function subscribeRunEvents(
   runId: string,
-  onEvent: (event: unknown) => void,
-  options: { intervalMs?: number; afterSequence?: number; onStatus?: (status: "live" | "reconnecting") => void } = {},
+  onEvents: (events: RuntimeEventEnvelope[]) => void,
+  options: { intervalMs?: number; afterSequence?: number; follow?: boolean; waitForCreation?: boolean; onStatus?: (status: RunEventStatus) => void } = {},
 ) {
   let active = true;
   let timer: number | undefined;
-  let polling = false;
+  let pending: AbortController | undefined;
   const isPageVisible = () => document.visibilityState !== "hidden";
   const connection = captureRuntimeConnection();
-  const close = () => { active = false; if (timer !== undefined) window.clearTimeout(timer); document.removeEventListener("visibilitychange", visibility); };
+  const close = () => {
+    active = false;
+    if (timer !== undefined) window.clearTimeout(timer);
+    pending?.abort();
+    document.removeEventListener("visibilitychange", visibility);
+  };
   const current = () => {
     if (!active) return false;
     try { connection(); return true; } catch { close(); return false; }
@@ -1488,27 +1497,33 @@ export function subscribeRunEvents(
   const intervalMs = Math.max(250, options.intervalMs || 1000);
 
   const poll = async () => {
-    if (!current() || polling || !isPageVisible()) return;
-    polling = true;
+    if (!current() || pending || !isPageVisible()) return;
+    const controller = new AbortController();
+    pending = controller;
+    let nextDelay = intervalMs;
     try {
-      const page = await fetchRunEvents(runId, afterSequence);
-      if (!current()) return;
+      const page = await fetchRunEvents(runId, afterSequence, controller.signal);
+      if (!current() || controller.signal.aborted) return;
       runSeen = true;
-      for (const event of page.events) {
-        if (!current()) return;
-        onEvent(normalizeRuntimeEvent(event));
-      }
+      if (page.events.length) onEvents(page.events.map(normalizeRuntimeEvent));
       if (!current()) return;
+      if (page.events.length === RUN_EVENTS_PAGE_SIZE && page.next_after_sequence > afterSequence) nextDelay = 0;
       afterSequence = page.next_after_sequence;
       options.onStatus?.("live");
+      if (options.follow === false && nextDelay !== 0) close();
     } catch (error) {
-      // The reader may start just before the POST creates its Run.
-      if (current() && (runSeen || !(error instanceof ApiError && error.code === "NOUS_NOT_FOUND"))) {
-        options.onStatus?.("reconnecting");
+      if (!current() || controller.signal.aborted) return;
+      const code = error instanceof ApiError ? error.code : "";
+      if (code === "NOUS_NOT_FOUND" && !runSeen && options.waitForCreation !== false) return;
+      if (["NOUS_NOT_FOUND", "NOUS_FORBIDDEN", "NOUS_UNAUTHORIZED", "NOUS_UNAUTHENTICATED"].includes(code)) {
+        close();
+        options.onStatus?.("unavailable");
+        return;
       }
+      options.onStatus?.("reconnecting");
     } finally {
-      polling = false;
-      if (current() && isPageVisible()) timer = window.setTimeout(poll, intervalMs);
+      pending = undefined;
+      if (current() && isPageVisible()) timer = window.setTimeout(poll, nextDelay);
     }
   };
   const visibility = () => {
