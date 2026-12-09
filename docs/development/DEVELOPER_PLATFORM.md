@@ -39,6 +39,17 @@ Its read-only unittest profile supports local project imports and package-relati
 tests. Approval, original test records and Artifact integrity are separate checks;
 there is no unrestricted terminal fallback.
 
+A completed assertion failure from the strict test VM can send Work back to
+source inspection without an extra resume action. Work checks the original test
+Run, its Artifact digest and the bound action before continuing. A repeat of the
+same failed test waits for a reviewed change. Timeout, incomplete results and
+unqualified backends continue to require reconciliation.
+
+Large Work inputs keep the full objective, constraints and approval boundaries.
+The model receives excerpts of selected large tool outputs, with their original
+action references retained. Studio's model-input inspector reports the removed
+characters alongside the separate estimated and Provider-reported Token counts.
+
 Model decisions are validated before tool dispatch, including loaded tool schemas
 and replacement-plan dependencies. Invalid or truncated responses pause the
 original Work for explicit recovery; they do not grant an action or trigger an

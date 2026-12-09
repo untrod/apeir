@@ -412,7 +412,7 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
       </div>
       </div>
       {(settings || settingsVisited) && <div ref={settingsView} className="studio-settings-view" hidden={!settings}><SettingsPage visible={settings} credentialRequest={credentialRequest} initialSection={lastSettingsSection === "credentials" ? "models" : lastSettingsSection} initialModelSection={lastModelSection} onSectionChange={(section, modelSection) => onSettingsChange(section === "models" ? modelSection : section)} preferredCredential={credentialNotice} onCredentialStored={onCredentialStored} credentialBusy={credentialBusy} onCredentialBusyChange={setCredentialBusy} onClose={closeSettings} onOpenModels={() => reveal("models")} onOpenApprovals={() => reveal("operations")} onOpenLayouts={() => showUtility("layouts")} onDraftChange={settingsDraft} hasOtherDrafts={otherDrafts} hasProtectedChanges={() => dirty.current.size > 0} /></div>}
-      <div className="studio-inspector-view" hidden={settings || !selection}><DetailDrawer presentation="docked" view={selection} onClose={() => setSelection(null)} /></div>
+      <div className="studio-inspector-view" hidden={settings || !selection}><DetailDrawer presentation="docked" suspended={settings} view={selection} onNavigate={setSelection} onClose={() => setSelection(null)} /></div>
       </div>
     </div>
     {windowMenu && <div ref={windowMenuElement} role="menu" aria-label={t("Window arrangement", "窗口排列")} className="studio-window-menu" style={{ left: windowMenu.x, top: windowMenu.y }} onKeyDown={event => {

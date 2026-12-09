@@ -212,6 +212,7 @@ opens a port or silently switches to a cloud Provider.
 | Data / 数据 | Current behavior |
 | --- | --- |
 | Chat model/tool progress | Reads recorded Run events every 500 ms while active, plus request latency |
+| Original Work activity | Follows the saved event cursor while the Inspector is visible |
 | Dashboard health and resource records | Shared five-second refresh while the corresponding data is in use |
 | Model response text | Complete NKI response; no token-by-token production stream |
 | Device effect | Requires the original receipt, independent observation and verification; a status card is not proof |
@@ -241,9 +242,13 @@ latency. Incremental answer text is unavailable on the current Kernel path.
 
 Use **Run as Work** in Chat when a task needs the Work tool catalog and
 durable recovery. Select the model and mode, then review the original approval
-if Runtime asks for it. Continue from the same action or open **Original Work**
-to inspect its record. The editable draft stays in place until Work admission
-succeeds. Tool installation alone does not grant a Work permission.
+if Runtime asks for it. Open **Original Work** from Chat or **View Work Activity**
+from Tasks to follow the same run. Expand **Original record** for its saved
+result and verification. If a tool asks for approval, the activity links to the
+recorded request. The editable draft stays in place until Work admission succeeds.
+
+从对话或任务列表打开 **原始任务**，可查看同一次执行的最新动态和审批入口。
+需要查看完整结果和核验记录时，展开 **原始记录**。
 
 **Stop waiting** closes the browser request. To check what actually happened,
 use **Check original response**. Studio can reconnect to that request after a

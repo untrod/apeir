@@ -15,7 +15,7 @@ it("opens the original task in the existing Inspector instead of losing its iden
   render(<StudioPanel locale="en" isVisible={() => true} updateConfig={vi.fn()} saveLayout={vi.fn()} type="tasks" inspect={inspect} open={open} onDraftChange={vi.fn()} onDraftSnapshot={vi.fn()} />);
   fireEvent.click(await screen.findByText(task.name));
   fireEvent.click(screen.getByRole("button", { name: "View Work Activity" }));
-  expect(inspect).toHaveBeenCalledWith({ kind: "task", taskId: task.id });
+  expect(inspect).toHaveBeenCalledWith({ kind: "work", runId: task.id });
   expect(open).not.toHaveBeenCalled();
 });
 

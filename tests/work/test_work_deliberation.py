@@ -136,6 +136,76 @@ def test_oversized_input_waits_durably_without_provider_or_tool_execution(tmp_pa
     assert not reopened.pending_action and not reopened.observations
 
 
+def test_large_tool_output_keeps_work_running_with_original_evidence(tmp_path):
+    harness = WorkHarness(tmp_path)
+    objective = "Fix the failures in this repository"
+    constraints = {"final_instruction": "Keep the test suite intact"}
+    snapshot = harness.create(objective, constraints=constraints)
+    source = "def target():\n" + "# intermediate source\n" * 5200 + "    return 42\n"
+    output = (
+        "Running tests\n"
+        + "intermediate output\n" * 500
+        + "AssertionError: expected 43\n"
+    )
+    snapshot.observations.extend(
+        [
+            {
+                "kind": "tool",
+                "tool": "read_file",
+                "ok": True,
+                "action_sequence": 11,
+                "result": {
+                    "path": "src/example.py",
+                    "sha256": "d" * 64,
+                    "content": source,
+                },
+            },
+            {
+                "kind": "tool",
+                "tool": "shell_stderr",
+                "ok": True,
+                "action_sequence": 12,
+                "result": {
+                    "session_id": "original-test",
+                    "next_cursor": 80000,
+                    "text": output,
+                },
+            },
+        ]
+    )
+    harness.persist_progress(snapshot, "work.observing", {})
+    reopened = WorkHarness(tmp_path)
+    facade = StubFacade(
+        {"status": "ask_user", "summary": "Inspect failure", "confidence": "high"}
+    )
+    ModelWorkDeliberator(facade, event_stream=reopened.events)(
+        reopened.context_for(reopened.require(snapshot.run_id))
+    )
+
+    encoded = facade.requests[0].messages[1]["content"]
+    assert len(encoded) < 15_000
+    work = json.loads(encoded)["work"]
+    assert work["goal"]["objective"] == objective
+    assert work["goal"]["constraints"] == constraints
+    read, stderr = work["recent_observations"]
+    assert read["action_sequence"] == 11
+    assert read["result"]["sha256"] == "d" * 64
+    assert read["excerpted_fields"] == ["content"]
+    assert read["result"]["content"].startswith("def target():")
+    assert read["result"]["content"].endswith("    return 42\n")
+    assert stderr["result"]["next_cursor"] == 80000
+    assert stderr["result"]["text"].endswith("AssertionError: expected 43\n")
+    prepared = next(
+        event
+        for event in reopened.events.load_events(snapshot.run_id)
+        if event.event_type == "model.invocation.started"
+    )
+    assert prepared.payload["input_manifest"]["evidence_characters_omitted"] > 96_000
+    assert (
+        reopened.require(snapshot.run_id).observations[0]["result"]["content"] == source
+    )
+
+
 def test_model_input_keeps_complete_json_and_tail_constraints_within_bound(tmp_path):
     objective = "Explain " + "工程要求 " * 3000 + " END_OF_ORIGINAL_GOAL"
     constraints = {"final_instruction": "Do not modify Kernel or send private files"}

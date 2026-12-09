@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DetailDrawer } from "../components/DetailDrawer";
@@ -73,5 +73,31 @@ describe("Runtime evidence inspector", () => {
     expect(await screen.findByText(/event_persisted/)).toBeInTheDocument();
     expect(new URL(fetcher.mock.calls[0][0]).pathname).toBe("/api/v1/tasks/timeline");
     expect(new URL(fetcher.mock.calls[0][0]).searchParams.get("task_id")).toBe("run_original");
+  });
+
+  it("follows the original Work cursor, stops when suspended and opens the recorded approval", async () => {
+    const fetcher = vi.fn().mockImplementation(async (url: string) => {
+      const request = new URL(url);
+      const after = request.searchParams.get("after_sequence");
+      const events = after === "0" ? [{ event_id: "read", event_type: "work.observing", sequence: 1, payload: { state: "OBSERVING", tool: "read_file", path: "src/example.py", ok: true } }]
+        : [{ event_id: "approval", event_type: "work.waiting_approval", sequence: 2, payload: { state: "WAITING_FOR_APPROVAL", approval_request_id: "original_approval" } }];
+      const data = request.pathname.endsWith("/events")
+        ? { events, next_after_sequence: events[0].sequence }
+        : { work: { run_id: "original_work", goal: { objective: "Fix example" } } };
+      return new Response(JSON.stringify({ ok: true, data }));
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const navigate = vi.fn();
+    const view = { kind: "work", runId: "original_work" } as const;
+    const close = vi.fn();
+    const { rerender } = render(<DetailDrawer view={view} onClose={close} onNavigate={navigate} />);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Read src/example.py"));
+    rerender(<DetailDrawer view={view} onClose={close} onNavigate={navigate} suspended />);
+    expect(fetcher.mock.calls.filter(([url]) => url.includes("/events?")).map(([url]) => new URL(url).searchParams.get("after_sequence"))).toEqual(["0"]);
+    rerender(<DetailDrawer view={view} onClose={close} onNavigate={navigate} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Review approval" }));
+    expect(navigate).toHaveBeenCalledWith({ kind: "approval", requestId: "original_approval" });
+    expect(fetcher.mock.calls.find(([url]) => url.includes("after_sequence=1"))?.[0]).toContain("/original_work/events");
+    expect(fetcher.mock.calls.every(([, init]) => !init.method || init.method === "GET")).toBe(true);
   });
 });

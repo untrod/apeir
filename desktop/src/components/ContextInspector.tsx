@@ -125,6 +125,9 @@ export function ContextInspector({ runId, controller, onClose, locale = "en" }: 
         {!valid ? <p>{t("UNKNOWN — this invocation has no supported input manifest.", "UNKNOWN：本次调用没有受支持的输入清单。")}</p> : <>
           <details><summary>{t("Input integrity", "输入完整性")}</summary><p>{t("Input SHA-256:", "输入 SHA-256：")} {hash(manifest.input_sha256)}</p></details>
           <p>{t("Estimated input tokens:", "估算输入 Token：")} {number(manifest.estimated_input_tokens)} {t("(heuristic, including tools). Recorded input tokens:", "（包含工具声明的估算值）。记录输入 Token：")} {usageText(usage.input_tokens, measurements.input_tokens)}{t(". Cached input tokens:", "。缓存输入 Token：")} {usageText(usage.cached_input_tokens, measurements.cached_input_tokens)}.</p>
+          {typeof manifest.evidence_characters_omitted === "number" && Number.isSafeInteger(manifest.evidence_characters_omitted) && manifest.evidence_characters_omitted > 0 && <p>
+            {t("Tool output was excerpted for this request. Full evidence is in the original Work.", "本次请求只附带工具输出摘录。完整证据保存在原始任务中。")} {t("Characters omitted", "省略字符数")} {manifest.evidence_characters_omitted.toLocaleString()}.
+          </p>}
           <p>{t("Provider reported values are telemetry, not independently verified invoices. Missing measurements and unclassified legacy values remain UNKNOWN.", "服务商报告值不是独立核验的账单；缺失或无法识别的计量保持 UNKNOWN。")}</p>
           <p>{t("Provider:", "服务商：")} {String(completed.provider_id || "UNKNOWN")} · {t("model:", "模型：")} {String(completed.model_id || "UNKNOWN")} · {t("latency:", "耗时：")} {number(completed.latency_ms)} ms · {t("cost:", "费用：")} {usageText(completed.cost_usd, completed.cost_measurement, true)}</p>
           <details><summary>{t("Usage receipt", "用量回执")}</summary><p>{t("Usage receipt:", "用量回执：")} {String(completed.usage_receipt_ref || "UNKNOWN")} · {t("request:", "请求：")} {String(completed.usage_request_id || "UNKNOWN")} · {t("attempt:", "尝试：")} {number(completed.usage_attempt)}</p></details>

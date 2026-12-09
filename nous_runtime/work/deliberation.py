@@ -42,6 +42,8 @@ _DECISION_EVENT_LIMIT = 6
 _DECISION_EVENT_TEXT_LIMIT = 200
 _DECISION_OBSERVATION_LIMIT = 6
 _DECISION_TOOL_TEXT_LIMIT = 6_000
+_DECISION_EVIDENCE_COMPACTION_THRESHOLD = 48_000
+_DECISION_EVIDENCE_EXCERPT = 1_600
 _DECISION_INPUT_CHARACTER_LIMIT = 96_000
 
 
@@ -177,9 +179,11 @@ class ModelWorkDeliberator:
             "available_tools": [self._tool_summary(item) for item in self.tools],
             "decision_schema": _DECISION_SCHEMA,
         }
-        serialized_payload = json.dumps(
-            payload, ensure_ascii=False, separators=(",", ":"), default=str
-        )
+        serialized_payload = _encode_decision_payload(payload)
+        uncompacted_size = len(serialized_payload)
+        if uncompacted_size > _DECISION_EVIDENCE_COMPACTION_THRESHOLD:
+            _compact_decision_evidence(payload["work"]["recent_observations"])
+            serialized_payload = _encode_decision_payload(payload)
         if len(serialized_payload) > _DECISION_INPUT_CHARACTER_LIMIT:
             # The Goal and evidence remain with their existing durable owners.
             # Slicing JSON can remove constraints or leave a malformed request;
@@ -232,7 +236,9 @@ class ModelWorkDeliberator:
                         "justify blocked. Use catalog_expand before choosing a "
                         "tool whose schema is not loaded. Prefer patch_file with exact "
                         "read context when changing an existing source file; use full "
-                        "writes primarily for new files. A failed observation requires "
+                        "writes primarily for new files. An excerpt marks omitted text; "
+                        "request a narrower file range or another log page if needed. "
+                        "A failed observation requires "
                         "analysis before retry. On recovery, reassess current workspace "
                         "state and do not replay the previous action. Request approval "
                         "before risky effects. Complete only when the plan and "
@@ -326,6 +332,8 @@ class ModelWorkDeliberator:
                         },
                     ),
                     "scope": "prepared-work-gateway-input",
+                    "evidence_characters_omitted": uncompacted_size
+                    - len(serialized_payload),
                 },
             },
         )
@@ -735,7 +743,16 @@ def _execution_progress(context: WorkContext) -> dict[str, Any]:
         if item.get("kind") == "tool"
         and item.get("tool") == "run_project_tests"
         and isinstance(item.get("result"), Mapping)
-        and after_current_change(item)
+        and (
+            after_current_change(item)
+            or (
+                not changes
+                and item.get("ok") is False
+                and item["result"].get("test_outcome") == "FAIL"
+                and type(item.get("action_sequence")) is int
+                and item.get("plan_revision") == current_revision
+            )
+        )
     ]
     latest_project_test = max(
         project_test_results, key=lambda item: item["action_sequence"], default=None
@@ -791,9 +808,8 @@ def _execution_progress(context: WorkContext) -> dict[str, Any]:
     if verification_passed:
         phase = "COMPLETE"
     elif failed_test_sequences and not recorded_project_tests:
-        # A known failed suite needs analysis and another reviewed edit, not a
-        # forced repeat of the same test. The explicit-resume boundary remains
-        # with WorkHarness; this projection grants no execution authority.
+        # A known failed suite needs analysis and another reviewed edit. This
+        # projection does not authorize a repeat of the failed test.
         last_failed_test = max(failed_test_sequences)
         inspected_failure = any(
             item.get("kind") == "tool"
@@ -866,6 +882,7 @@ def _recorded_project_test(
             return False
         if (
             evidence.detail.get("test_outcome") != expected_outcome
+            or evidence.detail.get("returncode") != result.get("exit_code")
             or evidence.detail.get("test_counts") != result.get("test_counts")
             or evidence.detail.get("input_snapshot_sha256")
             != result["input_snapshot_sha256"]
@@ -1302,12 +1319,13 @@ def _decision_context(context: WorkContext) -> dict[str, Any]:
                     )
                     if result.get(key) not in (None, "", [], {})
                 }
-                compact_observation["result"]["text"] = str(result.get("text") or "")[
-                    :_DECISION_TOOL_TEXT_LIMIT
-                ]
+                output = str(result.get("text") or "")
+                compact_observation["result"]["text"] = _evidence_excerpt(
+                    output, _DECISION_TOOL_TEXT_LIMIT
+                )
                 compact_observation["result"]["truncated"] = (
                     bool(result.get("truncated"))
-                    or len(str(result.get("text") or "")) > _DECISION_TOOL_TEXT_LIMIT
+                    or len(output) > _DECISION_TOOL_TEXT_LIMIT
                 )
             elif observation.get("tool") in {
                 "shell_start",
@@ -1385,6 +1403,36 @@ def _decision_context(context: WorkContext) -> dict[str, Any]:
         if item
     }
     return value
+
+
+def _encode_decision_payload(payload: Mapping[str, Any]) -> str:
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _compact_decision_evidence(observations: list[dict[str, Any]]) -> None:
+    """Bound verbose tool text in this projection; retain original Work evidence."""
+    for observation in observations:
+        result = observation.get("result")
+        if observation.get("kind") != "tool" or not isinstance(result, dict):
+            continue
+        excerpted = []
+        for key in ("content", "text", "stdout", "stderr"):
+            value = result.get(key)
+            if not isinstance(value, str) or len(value) <= _DECISION_EVIDENCE_EXCERPT:
+                continue
+            result[key] = _evidence_excerpt(value, _DECISION_EVIDENCE_EXCERPT)
+            excerpted.append(key)
+        if excerpted:
+            observation["excerpted_fields"] = excerpted
+
+
+def _evidence_excerpt(value: str, limit: int) -> str:
+    if len(value) <= limit:
+        return value
+    marker = "\n[Excerpt: consult the original Work observation for omitted text.]\n"
+    remaining = limit - len(marker)
+    head = remaining // 2
+    return value[:head] + marker + value[-(remaining - head) :]
 
 
 def _bounded_event_value(value: Any) -> Any:

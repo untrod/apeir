@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { colors, typo, radius, shadow, space, btnPrimary, btnSecondary } from "../design";
 import {
   approvalAction,
@@ -12,11 +12,16 @@ import {
   fetchTaskVerification,
   fetchTrace,
   fetchTraceTimeline,
+  getConfig,
   getRuntimeConfigVersion,
   inspectWork,
+  subscribeRunEvents,
   testModel,
 } from "../lib/api";
-import { useRuntimeConfigVersion } from "../store";
+import { useRuntimeConfigVersion, type RuntimeEventEnvelope } from "../store";
+import { mergeRecentActivity } from "../lib/runtimeActivity";
+import { RuntimeActivity } from "./RuntimeActivity";
+import { ContextInspector } from "./ContextInspector";
 import { toast } from "./Toast";
 import { useTheme } from "../theme";
 
@@ -35,10 +40,12 @@ export type DrawerView =
 interface DetailDrawerProps {
   view: DrawerView;
   onClose: () => void;
+  onNavigate?: (view: DrawerView) => void;
   presentation?: "overlay" | "docked";
+  suspended?: boolean;
 }
 
-export function DetailDrawer({ view, onClose, presentation = "overlay" }: DetailDrawerProps) {
+export function DetailDrawer({ view, onClose, onNavigate, presentation = "overlay", suspended = false }: DetailDrawerProps) {
   const { locale } = useTheme();
   const docked = presentation === "docked";
   const version = useRuntimeConfigVersion();
@@ -79,7 +86,7 @@ export function DetailDrawer({ view, onClose, presentation = "overlay" }: Detail
         </div>
         <div key={JSON.stringify(view)} style={{ flex: 1, overflowY: "auto", padding: space.xl }}>
           {view.kind === "task" && <TaskDetails taskId={view.taskId} />}
-          {view.kind === "work" && <WorkDetails runId={view.runId} />}
+          {view.kind === "work" && <WorkDetails runId={view.runId} suspended={suspended} onNavigate={onNavigate} />}
           {view.kind === "trace" && <TraceDetails traceId={view.traceId} />}
           {view.kind === "run" && <TaskTimelineDetails taskId={view.runId} />}
           {view.kind === "node" && <NodeDetails nodeId={view.nodeId} />}
@@ -128,14 +135,56 @@ function TaskDetails({ taskId }: { taskId: string }) {
   </>;
 }
 
-function WorkDetails({ runId }: { runId: string }) {
+function WorkDetails({ runId, suspended, onNavigate }: { runId: string; suspended: boolean; onNavigate?: DetailDrawerProps["onNavigate"] }) {
   const { locale } = useTheme();
+  const t = (en: string, zh: string) => locale === "zh" ? zh : en;
   const loader = useCallback(() => inspectWork(runId), [runId]);
   const { data, loading, error, reload } = useAsync(loader);
+  const [events, setEvents] = useState<RuntimeEventEnvelope[]>([]);
+  const [connection, setConnection] = useState<"connecting" | "live" | "reconnecting">("connecting");
+  const [finished, setFinished] = useState(false);
+  const [technical, setTechnical] = useState(false);
+  const [context, setContext] = useState(false);
+  const cursor = useRef(0);
+  const [controller] = useState(() => getConfig().url);
+  const available = !!data?.work;
+  const recordedTerminal = ["COMPLETED", "FAILED", "CANCELLED"].includes(String(data?.work?.state));
+
+  useEffect(() => {
+    if (!available || finished || suspended) return;
+    const subscription = subscribeRunEvents(runId, page => {
+      setEvents(current => mergeRecentActivity(current, page));
+      cursor.current = page[page.length - 1].sequence;
+      if (page.some(event => (event.event_type === "work.completed" && event.payload.state === "COMPLETED")
+        || (event.event_type === "run.failed" && event.payload.state === "FAILED")
+        || (event.event_type === "run.cancelled" && event.payload.state === "CANCELLED"))) {
+        subscription.close();
+        setFinished(true);
+        if (!recordedTerminal) reload();
+      }
+    }, { afterSequence: cursor.current, follow: !recordedTerminal, onStatus: setConnection });
+    return () => subscription.close();
+  }, [available, finished, recordedTerminal, reload, runId, suspended]);
+
+  const goal = data?.work?.goal as { objective?: unknown } | undefined;
+  const lastWorkState = events.findLast(event => (event.event_type.startsWith("work.") || event.event_type.startsWith("run.")) && typeof event.payload.state === "string");
+  const approvalId = lastWorkState?.payload.state === "WAITING_FOR_APPROVAL" ? lastWorkState.payload.approval_request_id : undefined;
+  const running = !finished && !recordedTerminal && !suspended;
   return <>
-    <button type="button" style={btnSecondary} onClick={reload} disabled={loading}>{locale === "zh" ? "刷新原始任务" : "Refresh original Work"}</button>
-    {loading ? <LoadingView /> : error ? <ErrorView text={error} /> : data?.work ? <ObjectPanel data={data.work} preferred={["run_id", "state", "goal", "result", "last_error"]} /> : <EmptyView text={locale === "zh" ? "原始任务不可用。" : "Original Work unavailable."} />}
-    <TaskTimelineDetails taskId={runId} />
+    {typeof goal?.objective === "string" && <p style={{ marginTop: 0, overflowWrap: "anywhere" }}>{goal.objective}</p>}
+    {loading && events.length === 0 ? <LoadingView /> : error ? <ErrorView text={error} /> : null}
+    {(available || events.length > 0) && <RuntimeActivity runId={runId} events={events} connection={connection} running={running} locale={locale} inspect={() => setContext(true)} />}
+    {typeof approvalId === "string" && approvalId && onNavigate && <button type="button" style={btnSecondary} onClick={() => onNavigate({ kind: "approval", requestId: approvalId })}>{t("Review approval", "查看审批")}</button>}
+    {context && <ContextInspector runId={runId} controller={controller} locale={locale} onClose={() => setContext(false)} />}
+    <details onToggle={event => setTechnical(event.currentTarget.open)}>
+      <summary>{t("Original record", "原始记录")}</summary>
+      <button type="button" style={btnSecondary} onClick={reload} disabled={loading}>{t("Refresh original Work", "刷新原始任务")}</button>
+      {technical && <>
+        {data?.work && <ObjectPanel data={data.work} preferred={["run_id", "state", "goal", "result", "last_error"]} />}
+        <VerificationDetails taskId={runId} />
+        <TaskTimelineDetails taskId={runId} />
+      </>}
+    </details>
   </>;
 }
 

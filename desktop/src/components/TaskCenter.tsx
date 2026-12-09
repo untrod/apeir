@@ -23,6 +23,7 @@ import { useTheme } from "../theme";
 
 interface TaskCenterProps {
   onTaskClick: (taskId: string) => void;
+  onWorkClick?: (runId: string) => void;
   onTraceClick: (traceId: string) => void;
   onConversationClick?: (conversationId: string) => void;
   onApprovalClick?: (requestId: string) => void;
@@ -32,7 +33,7 @@ export function TaskCenter(props: TaskCenterProps) {
   const version = useRuntimeConfigVersion();
   return <TaskCenterSession key={version} {...props} />;
 }
-function TaskCenterSession({ onTaskClick, onTraceClick, onConversationClick, onApprovalClick }: TaskCenterProps) {
+function TaskCenterSession({ onTaskClick, onWorkClick, onTraceClick, onConversationClick, onApprovalClick }: TaskCenterProps) {
   const { locale } = useTheme();
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
   const allTasks = useTasks();
@@ -96,7 +97,7 @@ function TaskCenterSession({ onTaskClick, onTraceClick, onConversationClick, onA
             <TaskRow
               key={task.id}
               task={task}
-              onTaskClick={onTaskClick}
+              onTaskClick={task.task_kind === "work" && onWorkClick ? onWorkClick : onTaskClick}
               onTraceClick={onTraceClick}
               onConversationClick={onConversationClick}
               onApprovalClick={onApprovalClick}
