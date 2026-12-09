@@ -77,6 +77,58 @@ def test_studio_model_lab_tracks_gateway_models_without_probing(
     assert displayed_models() == {}
 
 
+def test_compatible_provider_preserves_tool_declaration_and_revocation(
+    configured_workspace, monkeypatch
+):
+    from nous_runtime.provider.adapters.openai import OpenAIProvider
+    from nous_runtime.services.providers import list_provider_summaries
+
+    monkeypatch.setattr(
+        OpenAIProvider, "invoke", lambda *_: pytest.fail("Setup must not infer")
+    )
+
+    def assert_tool_calling(enabled):
+        saved = json.loads(configured_workspace.read_text())["tool-local"]
+        assert ("model.tool" in saved["executable_capabilities"]) is enabled
+        metadata = next(
+            row for row in list_provider_summaries() if row["id"] == "tool-local"
+        )
+        assert ("model.tool" in metadata["configuration"]["capabilities"]) is enabled
+        descriptor = next(
+            row.descriptor
+            for row in gateway_service.get().registry.list()
+            if row.descriptor.model_id == "tool-local/local-model"
+        )
+        assert "structured_output" in descriptor.capabilities
+        assert ("tool_calling" in descriptor.capabilities) is enabled
+        assert descriptor.tool_calling is enabled
+
+    assert (
+        handle_create_provider(
+            {
+                "provider_id": "tool-local",
+                "name": "Local HTTP",
+                "service": "local-http",
+                "api_base_url": "http://127.0.0.1:11434/v1",
+                "model": "local-model",
+                "capabilities": ["chat", "tool_calling"],
+                "capability_models": {"tool_calling": "local-model"},
+            }
+        )["ok"]
+        is True
+    )
+    assert_tool_calling(True)
+    clear_providers()
+    assert load_providers_from_config() == 2
+    gateway_service.configure_from_providers()
+    assert_tool_calling(True)
+
+    assert (
+        handle_update_provider("tool-local", {"capabilities": ["chat"]})["ok"] is True
+    )
+    assert_tool_calling(False)
+
+
 def test_create_cannot_replace_a_connection_added_by_another_client(
     configured_workspace,
 ):

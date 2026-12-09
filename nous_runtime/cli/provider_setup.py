@@ -560,6 +560,16 @@ def update_provider_from_config(provider_id: str, changes: dict[str, Any]) -> No
         for field in changes:
             for key in fields[field]:
                 config[key] = validated[key]
+        if "capabilities" in changes and "model.tool" not in config.get(
+            "executable_capabilities", ()
+        ):
+            mappings = config.get("capability_models")
+            if mappings:
+                config["capability_models"] = {
+                    capability: model_id
+                    for capability, model_id in mappings.items()
+                    if "model.tool" not in normalize_capability_mapping((capability,))
+                }
         if "credential_ref" in changes:
             config.pop("api_key_env", None)
             if "api_key_env" in validated:

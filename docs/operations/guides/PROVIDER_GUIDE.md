@@ -61,12 +61,20 @@ existing secure backend. Switching a new profile’s protocol template supplies
 that template’s suggested model ID and clears the previous credential reference;
 changing the interface language keeps the draft.
 
+Work uses native tool calls for file changes and governed tests. For a compatible
+local or API model, edit its connection, open **Connection settings**, and select
+**This model supports tool calling** if the model and endpoint support it.
+Saving records the capability declaration. Review the first actual tool request
+and its result in Work before relying on that model for edits or tests.
+
 **中文提示：** 从“设置 → 模型与凭据 → 模型 → 添加模型”开始，选择服务商。
 内置服务端点支持快捷配置。填写模型 ID 和密钥，点“连接模型”。保存后回到对话即可选择已注册的模型。
 本地 Ollama 无需密钥。添加第二个模型会分配独立连接 ID，不覆盖原来的连接。“已注册模型”和“已保存连接”是两份独立名单。模型 ID 应使用
 服务商实际接受的标识，例如 DeepSeek 官方 API 的 `deepseek-flash`。
 保存配置不发起推理；“运行推理测试”是一次明确的模型调用，可能产生费用。
 “连接配置”“用量”“运行记录”分开展示，切换分类保留未保存草稿。
+如果本地或 API 模型支持原生工具调用，可在“编辑连接 → 连接设置”中启用“此模型支持工具调用”。
+启用后先在任务记录里检查一次实际调用，再用这个模型修改文件或运行测试。
 Never put a key in layout JSON, ordinary configuration, source or a screenshot.
 
 ```bash

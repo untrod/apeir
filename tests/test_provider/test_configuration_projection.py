@@ -43,6 +43,7 @@ def test_model_disabled_saved_configuration_has_no_secret_or_inference_claim(sav
                 "api_base_url": "http://127.0.0.1:11434/v1",
                 "model": "selected-model",
                 "has_reference": True,
+                "capabilities": ["model.reason", "model.code"],
             },
         }
     ]
