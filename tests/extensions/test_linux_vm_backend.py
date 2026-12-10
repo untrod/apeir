@@ -100,6 +100,15 @@ def test_optional_tools_require_a_valid_pinned_v2_inventory(profile, monkeypatch
     assert not linux_vm.supported(policy)
 
 
+def test_node_address_space_reservation_does_not_allocate_guest_ram():
+    mib = 1024**2
+    policy = SandboxPolicy(linux_vm_tool="vitest", max_memory_bytes=2048 * mib)
+    assert (
+        linux_vm._guest_memory_mib(policy, {"image_unpacked_bytes": 180 * mib}, 4 * mib)
+        == 888
+    )
+
+
 @pytest.mark.parametrize("name", ["../escape", "/absolute", r"library\escape"])
 def test_profile_paths_cannot_escape(profile, monkeypatch, name):
     _, path, value = profile

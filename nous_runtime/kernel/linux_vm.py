@@ -308,6 +308,16 @@ def _authenticated(line: bytes, key: bytes, nonce: str) -> dict | None:
     return value
 
 
+def _guest_memory_mib(policy: SandboxPolicy, profile: dict, snapshot_bytes: int) -> int:
+    runtime_bytes = policy.max_memory_bytes
+    if policy.linux_vm_tool == "vitest":
+        # V8 reserves address space for generated code in both parent and worker.
+        # Those reservations need not be backed by an equal amount of guest RAM.
+        runtime_bytes = min(runtime_bytes, 512 * 1024**2)
+    total = runtime_bytes + snapshot_bytes + profile.get("image_unpacked_bytes", 0)
+    return (total + 1024**2 - 1) // 1024**2 + 192
+
+
 def run(policy: SandboxPolicy, input_bytes: bytes | None = None) -> SandboxResult:
     """Run a pinned runtime in one disposable, networkless guest."""
     started = time.monotonic()
@@ -382,17 +392,7 @@ def run(policy: SandboxPolicy, input_bytes: bytes | None = None) -> SandboxResul
                 "-device",
                 "virtio-rng-pci,rng=apeir-rng",
                 "-m",
-                str(
-                    (
-                        policy.max_memory_bytes
-                        + input_bytes_count
-                        + profile.get("image_unpacked_bytes", 0)
-                        + 1024**2
-                        - 1
-                    )
-                    // 1024**2
-                    + 192
-                ),
+                str(_guest_memory_mib(policy, profile, input_bytes_count)),
                 "-smp",
                 "1",
                 "-nodefaults",
