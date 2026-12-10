@@ -12,6 +12,13 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 
+PROJECT_TEST_FRAMEWORKS = {
+    "python-unittest": "unittest",
+    "pytest": "pytest",
+    "vitest": "vitest",
+}
+
+
 class RuntimeCapabilityError(ValueError):
     """A Runtime capability cannot be dispatched with the supplied request."""
 
@@ -132,12 +139,12 @@ def project_test_arguments(params: Mapping[str, Any]) -> dict[str, Any]:
     if set(params) - {"profile", "target", "timeout_seconds"}:
         raise RuntimeCapabilityError("unknown project test parameters")
     profile = params.get("profile", "python-unittest")
-    target = params.get("target", "tests")
+    target = params.get("target", "." if profile == "vitest" else "tests")
     timeout = params.get("timeout_seconds", 30)
-    if profile != "python-unittest" or not isinstance(target, str):
-        raise RuntimeCapabilityError(
-            "only the read-only python-unittest test profile is supported"
-        )
+    if not isinstance(profile, str) or profile not in PROJECT_TEST_FRAMEWORKS:
+        raise RuntimeCapabilityError("unsupported project test profile")
+    if not isinstance(target, str):
+        raise RuntimeCapabilityError("test target must be a relative path")
     if type(timeout) is not int or not 1 <= timeout <= 300:
         raise RuntimeCapabilityError("timeout_seconds must be an integer from 1 to 300")
     path = Path(target.replace("\\", "/"))

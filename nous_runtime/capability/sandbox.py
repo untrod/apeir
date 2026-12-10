@@ -322,6 +322,7 @@ def run_process_strict(
     timeout_seconds: int = 30,
     max_output_bytes: int = 1_000_000,
     read_only_workspace: bool = False,
+    linux_vm_tool: str = "",
 ) -> SandboxResult:
     """Run an authorized argv array through ProcessSandbox without a shell."""
     if not argv or not str(argv[0]).strip():
@@ -343,12 +344,18 @@ def run_process_strict(
         working_dir=workspace,
         max_cpu_time_seconds=max(1, int(timeout_seconds)),
         max_output_bytes=max(1, int(max_output_bytes)),
+        **(
+            {"max_memory_bytes": 2 * 1024**3, "max_processes": 32}
+            if linux_vm_tool == "vitest"
+            else {}
+        ),
         timeout_seconds=max(1, int(timeout_seconds)),
         read_allowed_paths=[workspace],
         write_allowed_paths=[] if read_only_workspace else [workspace],
         network_allowed=False,
         isolation_level="strict",
         require_strong_isolation=True,
+        linux_vm_tool=linux_vm_tool,
     )
     result = ProcessSandbox(policy).run()
     return SandboxResult(

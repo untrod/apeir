@@ -1,4 +1,4 @@
-"""Build an operator-reviewed read-only Python VM profile from local inputs.
+"""Build an operator-reviewed read-only test VM profile from local inputs.
 
 No downloads, package installation, root privileges or workload execution.
 Input binaries and the Python installation must already be trusted. The output
@@ -89,7 +89,47 @@ def build(args: argparse.Namespace) -> dict:
             )
             if path.suffix == ".so":
                 trusted_elfs.append(path)
-    # ldd is used only for the operator's trusted interpreter/stdlib DSOs,
+
+    def add_packages(root: Path, prefix: str) -> None:
+        root = root.resolve(strict=True)
+        byte_count = 0
+        for path in sorted(root.rglob("*")):
+            relative = path.relative_to(root)
+            if any(part in {".bin", "__pycache__"} for part in relative.parts) or (
+                relative.parts[0] == "bin" and prefix == "runtime/pytest-packages"
+            ):
+                continue
+            if path.name in {".npmrc", ".env"} or path.suffix in {".pyc", ".pth"}:
+                continue
+            info = path.lstat()
+            if stat.S_ISDIR(info.st_mode):
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("reviewed guest packages must contain regular files")
+            byte_count += info.st_size
+            if byte_count > 256 * 1024**2:
+                raise ValueError("reviewed guest packages exceed the image budget")
+            mode = 0o555 if info.st_mode & 0o111 else 0o444
+            add(f"{prefix}/{relative.as_posix()}", path.read_bytes(), mode)
+
+    test_tools = []
+    if args.pytest_packages:
+        if not (args.pytest_packages / "pytest" / "__init__.py").is_file():
+            raise ValueError("the reviewed Python package tree must contain pytest")
+        add_packages(args.pytest_packages, "runtime/pytest-packages")
+        test_tools.append("pytest")
+    if bool(args.node) != bool(args.vitest_packages):
+        raise ValueError("--node and --vitest-packages must be supplied together")
+    if args.node:
+        node = args.node.resolve(strict=True)
+        if not (args.vitest_packages / "vitest" / "vitest.mjs").is_file():
+            raise ValueError("the reviewed Node package tree must contain Vitest")
+        add("runtime/bin/node", node.read_bytes(), 0o555)
+        add("etc/hosts", b"127.0.0.1 localhost\n")
+        trusted_elfs.append(node)
+        add_packages(args.vitest_packages, "node_modules")
+        test_tools.append("vitest")
+    # ldd is used only for the operator's trusted interpreters and stdlib DSOs,
     # never for a binary supplied by the project or a model.
     for elf in trusted_elfs:
         command = subprocess.run(
@@ -101,7 +141,7 @@ def build(args: argparse.Namespace) -> dict:
             env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
         )
         if "not found" in command.stdout:
-            raise ValueError("trusted Python dependency is unavailable")
+            raise ValueError("trusted runtime dependency is unavailable")
         for name in re.findall(
             r"(?:=>\s+|^\s*)(/[^\s]+)", command.stdout, re.MULTILINE
         ):
@@ -144,6 +184,9 @@ export LD_LIBRARY_PATH=/runtime/lib
     for name in ("proc", "dev", "tmp", "project"):
         files[name] = (b"", stat.S_IFDIR | 0o555)
     files["control"] = (b"", stat.S_IFDIR | 0o700)
+    image_unpacked_bytes = sum(len(data) for data, _ in files.values())
+    if image_unpacked_bytes > 512 * 1024**2:
+        raise ValueError("unpacked VM image exceeds the image budget")
     (output / "runtime.cpio.gz").write_bytes(
         cpio([(k, v[0], v[1]) for k, v in sorted(files.items())])
     )
@@ -153,7 +196,7 @@ export LD_LIBRARY_PATH=/runtime/lib
         if p.is_file()
     }
     profile = {
-        "schema_version": 1,
+        "schema_version": 2 if test_tools else 1,
         "architecture": "x86_64",
         "qemu": "qemu",
         "kernel": "kernel",
@@ -166,6 +209,9 @@ export LD_LIBRARY_PATH=/runtime/lib
         "guest_controller_sha256": digest(controller),
         "files": inventory,
     }
+    if test_tools:
+        profile["test_tools"] = test_tools
+        profile["image_unpacked_bytes"] = image_unpacked_bytes
     target = output / "profile.json"
     target.write_text(json.dumps(profile, sort_keys=True, indent=2) + "\n")
     return {
@@ -189,6 +235,9 @@ def main() -> None:
         "output",
     ):
         parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--pytest-packages", type=Path)
+    parser.add_argument("--node", type=Path)
+    parser.add_argument("--vitest-packages", type=Path)
     print(json.dumps(build(parser.parse_args()), indent=2))
 
 

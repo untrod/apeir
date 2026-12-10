@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from nous_runtime.agents.adapters.workspace_guard import WorkspaceGuard
+from nous_runtime.capability.runtime_executor import PROJECT_TEST_FRAMEWORKS
 from nous_runtime.governance.effect_gate import EffectGate
 from nous_runtime.execution.executables import resolve_executable
 from nous_runtime.workspace.isolation import (
@@ -179,9 +180,9 @@ def _runtime_tool_specifications() -> list[dict[str, Any]]:
         ),
         _tool(
             "run_project_tests",
-            "Run approved read-only unittest tests in the qualified sandbox; inspect the original Run and reported test counts.",
+            "Run approved project tests in the qualified sandbox. Select a provisioned unittest, pytest or Vitest profile and inspect the original Run and reported counts.",
             {
-                "profile": {"type": "string", "enum": ["python-unittest"]},
+                "profile": {"type": "string", "enum": list(PROJECT_TEST_FRAMEWORKS)},
                 "target": {"type": "string"},
                 "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 300},
             },

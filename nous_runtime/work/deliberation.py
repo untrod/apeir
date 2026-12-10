@@ -857,6 +857,7 @@ def _recorded_project_test(
     from pathlib import Path
 
     from nous_runtime.artifact import ArtifactRegistry, ContentAddressedArtifactStore
+    from nous_runtime.capability.runtime_executor import PROJECT_TEST_FRAMEWORKS
     from nous_runtime.core.errors import ArtifactError
     from nous_runtime.evaluation.validators.test_validator import TestValidator
     from nous_runtime.events import EventStream
@@ -864,10 +865,15 @@ def _recorded_project_test(
 
     result = observation["result"]
     root_value = context.workspace.get("execution_root")
+    profile = result.get("profile")
+    framework = (
+        PROJECT_TEST_FRAMEWORKS.get(profile) if isinstance(profile, str) else None
+    )
     if (
         not root_value
         or result.get("security_grade") != "strong_vm"
-        or result.get("profile") != "python-unittest"
+        or framework is None
+        or result.get("test_framework") != framework
         or not isinstance(result.get("input_snapshot_sha256"), str)
         or re.fullmatch(r"[0-9a-f]{64}", result["input_snapshot_sha256"]) is None
     ):
@@ -891,7 +897,8 @@ def _recorded_project_test(
         if expected_outcome not in {"PASS", "FAIL"}:
             return False
         if (
-            evidence.detail.get("test_outcome") != expected_outcome
+            evidence.source != framework
+            or evidence.detail.get("test_outcome") != expected_outcome
             or evidence.detail.get("returncode") != result.get("exit_code")
             or evidence.detail.get("test_counts") != result.get("test_counts")
             or evidence.detail.get("input_snapshot_sha256")
@@ -928,6 +935,7 @@ def _recorded_project_test(
                 "security_grade",
                 "input_snapshot_sha256",
                 "test_counts",
+                "test_framework",
                 "test_outcome",
             )
         ):
@@ -942,10 +950,17 @@ def _recorded_project_test(
                 stored.get("ok") is False
                 and type(stored.get("exit_code")) is int
                 and stored["exit_code"] > 0
+                and (profile == "python-unittest" or stored["exit_code"] == 1)
                 and not stored.get("limit_exceeded")
                 and any(
                     counts.get(key, 0)
-                    for key in ("failures", "errors", "unexpected successes")
+                    for key in (
+                        "failures",
+                        "errors",
+                        "unexpected successes",
+                        "failed",
+                        "error",
+                    )
                 )
             )
         if stored.get("ok") is not True or not evidence.passed:

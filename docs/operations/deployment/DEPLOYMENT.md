@@ -55,9 +55,10 @@ Missing strict isolation stays BLOCKED; there is no host Shell fallback.
 
 The optional Linux x86-64 `ProcessSandbox` profile runs a pinned CPython
 interpreter and its standard library in a disposable QEMU guest. It supports
-read-only project tests, not arbitrary host commands, installed third-party
-packages, networking or file write-back. The guest kernel is a platform input;
-this does not rebuild or alter APEIR Kernel.
+read-only project tests. The default image supplies the standard library.
+Operator-reviewed images can also supply pytest and Vitest. The guest has no
+network interface for external traffic and cannot write back to the project.
+The guest Linux kernel is separate from APEIR Kernel.
 
 An operator must supply trusted QEMU, matching Linux kernel/modules, static
 BusyBox, firmware and QEMU data/libraries. The builder copies local inputs;
@@ -96,10 +97,8 @@ python -m scripts.ci.probe_linux_vm \
 ```
 
 The probe executes real guest code and preserves each result in an adjacent
-JSONL file, including failed checks. It does not change the project or make a
-failed unit test pass. A different Runtime guest controller requires rebuilding
-and reviewing the profile. This builder does not provide a redistributable VM
-image or qualify other toolchains.
+JSONL file, including failed checks. A different Runtime guest controller
+requires rebuilding and reviewing the profile.
 
 In Developer Workbench, select the `python-unittest` profile and a directory
 containing standard-library `unittest` tests. Environment commands can opt in
@@ -113,7 +112,32 @@ trusted bootstrap loads stdlib unittest first, then exposes only the staged
 project for local imports. Package tests retain their project-relative module
 names; a plain test directory does not need an added `__init__.py`. The directory
 is an argv value, never executable configuration. Project dependencies beyond
-the pinned stdlib environment still require a separately qualified image.
+the pinned stdlib environment require a separately qualified image.
+
+#### Add pytest or Vitest
+
+Use a separate output directory with the same build command and add either or
+both of these options:
+
+- `--pytest-packages "$PYTEST_PACKAGES"` points to a reviewed package tree for
+  the same Python interpreter. Include pytest and its dependencies, plus any
+  dependencies required by the project's tests.
+- `--node "$NODE"` and `--vitest-packages "$VITEST_PACKAGES"` point to a reviewed
+  Linux x86-64 Node binary and an installed `node_modules` tree containing
+  Vitest and Vite. Check the package lock and use the matching runtime versions.
+
+Prepare packages from reviewed lockfiles outside the VM. The build binds the
+installed bytes to the image digest and records the included tools in the v2
+profile. The v1 profile continues to work for standard-library tests. Retain
+input locks, interpreter versions and the builder's manifest with the reviewed
+digest, then repeat the boundary probe and run the intended test suite.
+
+Select **pytest** or **vitest** in Developer Workbench. The test path is
+workspace-relative. Use `.` for Vitest's normal project discovery or select a
+specific test file. The snapshot excludes host-managed state, `.venv`,
+`node_modules` and Python test caches. Resolve dependencies when preparing the
+image. Tests that need network access, writable project files, browser drivers,
+or package installation require separate qualification.
 
 ### Desktop (experimental)
 

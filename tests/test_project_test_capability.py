@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -149,6 +150,26 @@ def test_workbench_api_uses_the_same_test_receipt_consumer(
     assert response["data"]["test_outcome"] == "PASS"
     assert response["data"]["artifact_id"]
     assert len(command_receipt) == 1
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux profile admission")
+@pytest.mark.parametrize("profile", ["pytest", "vitest"])
+def test_unprovisioned_test_profile_records_unknown(tmp_path, monkeypatch, profile):
+    monkeypatch.delenv("APEIR_LINUX_VM_PROFILE", raising=False)
+    (tmp_path / "tests").mkdir()
+
+    result = execute_runtime_capability(
+        "project.run_tests",
+        {"profile": profile, "target": "tests"},
+        workspace_root=tmp_path,
+    )
+
+    assert result["availability_state"] == "unavailable"
+    assert result["execution_ok"] is False
+    assert result["test_outcome"] == "UNKNOWN"
+    assert result["artifact_digest"]
+    assert not result.get("input_snapshot_sha256")
+    assert f"{profile} requires a verified Linux VM profile" in result["stderr"]
 
 
 @pytest.mark.parametrize(

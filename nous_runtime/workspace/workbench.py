@@ -45,6 +45,24 @@ _UNITTEST_BOOTSTRAP = (
     "    argv += ['-t', os.getcwd()]\n"
     "unittest.main(module=None, argv=argv)\n"
 )
+_PYTEST_BOOTSTRAP = (
+    "import os, sys\n"
+    "os.environ['PYTEST_DISABLE_PLUGIN_AUTOLOAD'] = '1'\n"
+    "sys.dont_write_bytecode = True\n"
+    "sys.path.insert(0, '/runtime/pytest-packages')\n"
+    "import pytest\n"
+    "sys.path.extend((os.getcwd(), os.path.join(os.getcwd(), 'src')))\n"
+    "sys.exit(pytest.main(['-q', '--color=no', '-p', 'no:cacheprovider', '--', sys.argv[1]]))\n"
+)
+_VITEST_BOOTSTRAP = (
+    "import os, sys\n"
+    "argv = ['node', '--disable-wasm-trap-handler', "
+    "'--max-old-space-size=128', '/node_modules/vitest/vitest.mjs', 'run', "
+    "'--pool=forks', '--maxWorkers=1', '--no-cache', '--no-color', "
+    "'--reporter=default', '--configLoader=runner']\n"
+    "if sys.argv[1] != '.': argv.append('./' + sys.argv[1])\n"
+    "os.execv('/runtime/bin/node', argv)\n"
+)
 _IGNORED = {
     ".git",
     ".nous",
@@ -86,6 +104,7 @@ _PROFILE_NAMES = (
     "python",
     "python-compile",
     "pytest",
+    "vitest",
     "python-unittest",
     "node",
     "cargo-test",
@@ -181,11 +200,18 @@ class DeveloperWorkbench:
 
     @staticmethod
     def profiles() -> list[dict[str, Any]]:
+        python = _python_executable()
+        vm_tools: frozenset[str] = frozenset()
+        if sys.platform == "linux" and python:
+            from nous_runtime.kernel.linux_vm import provisioned_tools
+
+            vm_tools = provisioned_tools(python)
         candidates = {
-            "python": _python_executable(),
-            "python-compile": _python_executable(),
-            "pytest": _python_executable(),
-            "python-unittest": _python_executable(),
+            "python": python,
+            "python-compile": python,
+            "pytest": python if sys.platform != "linux" or "pytest" in vm_tools else "",
+            "vitest": python if "vitest" in vm_tools else "",
+            "python-unittest": python,
             "node": shutil.which("node") or "",
             "cargo-test": shutil.which("cargo") or "",
         }
@@ -631,12 +657,22 @@ class DeveloperWorkbench:
                 )
             )
         try:
+            vm_tool = (
+                name
+                if name == "vitest" or name == "pytest" and sys.platform == "linux"
+                else ""
+            )
             result = run_process_strict(
                 argv,
                 cwd=str(self.root),
                 timeout_seconds=timeout,
                 max_output_bytes=_MAX_OUTPUT_BYTES,
-                **({"read_only_workspace": True} if name == "python-unittest" else {}),
+                **(
+                    {"read_only_workspace": True}
+                    if vm_tool or name == "python-unittest"
+                    else {}
+                ),
+                **({"linux_vm_tool": vm_tool} if vm_tool else {}),
             )
             for stream_name, text in (
                 ("stdout", result.stdout),
@@ -703,8 +739,12 @@ class DeveloperWorkbench:
             raise WorkbenchError(
                 f"Unknown execution profile: {profile}. Allowed: {', '.join(_PROFILE_NAMES)}"
             )
-        if profile in {"python", "python-compile", "node", "pytest", "python-unittest"}:
-            default = "tests" if profile in {"pytest", "python-unittest"} else ""
+        if profile != "cargo-test":
+            default = {
+                "pytest": "tests",
+                "python-unittest": "tests",
+                "vitest": ".",
+            }.get(profile, "")
             value = str(target or default).strip()
             if not value:
                 raise WorkbenchError(
@@ -732,11 +772,18 @@ class DeveloperWorkbench:
             if not executable:
                 raise WorkbenchError("Python is not installed or is not on PATH.")
             return [executable, "-m", "compileall", "-q", relative], relative, True
-        if profile == "pytest":
+        if profile in {"pytest", "vitest"}:
             executable = _python_executable()
             if not executable:
                 raise WorkbenchError("Python is not installed or is not on PATH.")
-            return [executable, "-m", "pytest", "-q", relative], relative, True
+            if profile == "pytest" and sys.platform != "linux":
+                return (
+                    [executable, "-m", "pytest", "-q", "--", relative],
+                    relative,
+                    True,
+                )
+            bootstrap = _PYTEST_BOOTSTRAP if profile == "pytest" else _VITEST_BOOTSTRAP
+            return [executable, "-I", "-S", "-c", bootstrap, relative], relative, True
         if profile == "python-unittest":
             executable = _python_executable()
             if not executable or not resolved.is_dir():

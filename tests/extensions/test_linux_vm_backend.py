@@ -78,6 +78,46 @@ def test_profile_inventory_is_verified_before_any_host_process(profile):
         linux_vm.load_profile()
 
 
+@pytest.mark.parametrize("guest_host", ["x86_64", "aarch64"])
+def test_optional_tools_require_a_valid_pinned_v2_inventory(
+    profile, monkeypatch, guest_host
+):
+    _, path, value = profile
+    monkeypatch.setattr(linux_vm.platform, "machine", lambda: guest_host)
+    policy = SandboxPolicy(executable=sys.executable, linux_vm_tool="vitest")
+    assert not linux_vm.supported(policy)
+
+    def pin():
+        path.write_text(json.dumps(value))
+        monkeypatch.setenv("APEIR_LINUX_VM_PROFILE_SHA256", linux_vm._digest(path))
+
+    value.update(schema_version=2, test_tools=["vitest"], image_unpacked_bytes=1024)
+    pin()
+    assert linux_vm.load_profile()[1] == value
+    assert linux_vm.supported(policy) is (guest_host == "x86_64")
+    assert linux_vm.provisioned_tools(sys.executable) == (
+        {"vitest"} if guest_host == "x86_64" else set()
+    )
+    assert not linux_vm.supported(
+        SandboxPolicy(executable=sys.executable, linux_vm_tool="pytest")
+    )
+
+    value["test_tools"] = ["vitest", "vitest"]
+    pin()
+    with pytest.raises(ValueError, match="invalid VM test tool inventory"):
+        linux_vm.load_profile()
+    assert not linux_vm.supported(policy)
+
+
+def test_node_address_space_reservation_does_not_allocate_guest_ram():
+    mib = 1024**2
+    policy = SandboxPolicy(linux_vm_tool="vitest", max_memory_bytes=2048 * mib)
+    assert (
+        linux_vm._guest_memory_mib(policy, {"image_unpacked_bytes": 180 * mib}, 4 * mib)
+        == 888
+    )
+
+
 @pytest.mark.parametrize("name", ["../escape", "/absolute", r"library\escape"])
 def test_profile_paths_cannot_escape(profile, monkeypatch, name):
     _, path, value = profile

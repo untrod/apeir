@@ -1,8 +1,8 @@
 """Optional Linux platform adapter for ProcessSandbox, not an execution authority.
 
 Only a digest-pinned, operator-provisioned x86-64 VM profile is accepted. This
-first profile runs the pinned CPython runtime against one read-only project
-snapshot. Write grants, networking and arbitrary host executables fail closed.
+profile runs pinned runtimes against one read-only project snapshot. Write
+grants, networking and arbitrary host executables fail closed.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from nous_runtime.kernel.sandbox import SandboxResult
 from nous_runtime.kernel.windows_sandbox import (
+    _HOST_STATE_NAMES,
     _stage_mappings,
     _tree_digest,
     _validate_mapping_root,
@@ -36,6 +37,13 @@ if TYPE_CHECKING:
 
 _MAX_PROFILE = 256 * 1024
 _MAX_IMAGE = 512 * 1024 * 1024
+TEST_TOOLS = frozenset({"pytest", "vitest"})
+_TOOL_EXCLUDED_NAMES = _HOST_STATE_NAMES | {
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+}
 log = logging.getLogger("nous.kernel.linux_vm")
 
 
@@ -87,7 +95,7 @@ def load_profile() -> tuple[Path, dict]:
     if path.stat().st_size > _MAX_PROFILE or _digest(path) != expected:
         raise ValueError("VM profile digest mismatch or size limit exceeded")
     profile = json.loads(path.read_bytes())
-    if set(profile) != {
+    fields = {
         "schema_version",
         "architecture",
         "files",
@@ -100,10 +108,34 @@ def load_profile() -> tuple[Path, dict]:
         "python_sha256",
         "python_version",
         "guest_controller_sha256",
-    }:
+    }
+    if not isinstance(profile, dict):
+        raise ValueError("invalid VM profile")
+    version = profile.get("schema_version")
+    if version == 2:
+        fields.update(("test_tools", "image_unpacked_bytes"))
+    if set(profile) != fields:
         raise ValueError("unsupported VM profile fields")
-    if profile["schema_version"] != 1 or profile["architecture"] != "x86_64":
+    if (
+        type(version) is not int
+        or version not in {1, 2}
+        or profile["architecture"] != "x86_64"
+    ):
         raise ValueError("unsupported VM profile version or architecture")
+    if version == 2:
+        tools = profile["test_tools"]
+        size = profile["image_unpacked_bytes"]
+        if type(size) is not int or not 0 < size <= _MAX_IMAGE:
+            raise ValueError("invalid unpacked VM image size")
+        if (
+            not isinstance(tools, list)
+            or not tools
+            or any(
+                not isinstance(tool, str) or tool not in TEST_TOOLS for tool in tools
+            )
+            or len(set(tools)) != len(tools)
+        ):
+            raise ValueError("invalid VM test tool inventory")
     if profile["guest_controller_sha256"] != _digest(
         Path(__file__).with_name("linux_vm_guest.py")
     ):
@@ -145,22 +177,49 @@ def load_profile() -> tuple[Path, dict]:
     return root, profile
 
 
+def _supports_policy(policy: SandboxPolicy) -> bool:
+    return (
+        platform.machine() == "x86_64"
+        and not policy.network_allowed
+        and policy.isolation_level == "strict"
+        and not policy.write_allowed_paths
+    )
+
+
 def supported(policy: SandboxPolicy) -> bool:
-    if (
-        platform.machine() != "x86_64"
-        or policy.network_allowed
-        or policy.isolation_level != "strict"
-        or policy.write_allowed_paths
-    ):
+    if not _supports_policy(policy):
         return False
     try:
         _, profile = load_profile()
-        return (
-            _digest(Path(policy.executable).resolve(strict=True))
-            == profile["python_sha256"]
-        )
+        return _supports_runtime(profile, policy)
     except (OSError, ValueError, TypeError, KeyError):
         return False
+
+
+def _supports_runtime(profile: dict, policy: SandboxPolicy) -> bool:
+    return (
+        not policy.linux_vm_tool
+        or policy.linux_vm_tool in profile.get("test_tools", ())
+    ) and _digest(Path(policy.executable).resolve(strict=True)) == profile[
+        "python_sha256"
+    ]
+
+
+def provisioned_tools(python: str) -> frozenset[str]:
+    """Expose only tools verified for the interpreter running Workbench."""
+    try:
+        if platform.machine() == "x86_64":
+            _, profile = load_profile()
+            tools = profile.get("test_tools", ())
+            if (
+                tools
+                and _digest(Path(python).resolve(strict=True))
+                == profile["python_sha256"]
+            ):
+                return frozenset(tools)
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return frozenset()
 
 
 def cpio(entries: list[tuple[str, bytes, int]]) -> bytes:
@@ -215,11 +274,18 @@ def _request(policy: SandboxPolicy, staged: Path, key: bytes, nonce: str) -> byt
     return cpio(entries)
 
 
-def _bounded_project(root: Path, policy: SandboxPolicy) -> None:
+def _bounded_project(
+    root: Path, policy: SandboxPolicy, *, excluded_names: frozenset[str] = frozenset()
+) -> None:
     """Bound hostile directory input before the shared snapshot walker sorts it."""
     entries = size = 0
     for directory, directories, files in os.walk(root, followlinks=False):
+        directories[:] = [
+            name for name in directories if name.casefold() not in excluded_names
+        ]
         for name in directories + files:
+            if name.casefold() in excluded_names:
+                continue
             info = (Path(directory) / name).lstat()
             entries += 1
             size += info.st_size if stat.S_ISREG(info.st_mode) else 0
@@ -242,8 +308,18 @@ def _authenticated(line: bytes, key: bytes, nonce: str) -> dict | None:
     return value
 
 
+def _guest_memory_mib(policy: SandboxPolicy, profile: dict, snapshot_bytes: int) -> int:
+    runtime_bytes = policy.max_memory_bytes
+    if policy.linux_vm_tool == "vitest":
+        # V8 reserves address space for generated code in both parent and worker.
+        # Those reservations need not be backed by an equal amount of guest RAM.
+        runtime_bytes = min(runtime_bytes, 512 * 1024**2)
+    total = runtime_bytes + snapshot_bytes + profile.get("image_unpacked_bytes", 0)
+    return (total + 1024**2 - 1) // 1024**2 + 192
+
+
 def run(policy: SandboxPolicy, input_bytes: bytes | None = None) -> SandboxResult:
-    """Run a read-only Python test in one disposable, networkless guest."""
+    """Run a pinned runtime in one disposable, networkless guest."""
     started = time.monotonic()
     result = SandboxResult(exit_code=-1, availability_state="unavailable")
     process = None
@@ -251,8 +327,8 @@ def run(policy: SandboxPolicy, input_bytes: bytes | None = None) -> SandboxResul
         result.stderr = "STRICT_SANDBOX_UNSUPPORTED: guest stdin is not supported"
         return result
     try:
-        if not supported(policy):
-            raise ValueError("read-only Python VM profile does not support this policy")
+        if not _supports_policy(policy):
+            raise ValueError("read-only Linux VM does not support this policy")
         if not (
             1 <= policy.max_processes <= 64
             and 1 <= policy.max_cpu_time_seconds <= 3600
@@ -268,20 +344,28 @@ def run(policy: SandboxPolicy, input_bytes: bytes | None = None) -> SandboxResul
                 exit_code=130, stderr="Execution cancelled before VM startup"
             )
         root, profile = load_profile()
+        if not _supports_runtime(profile, policy):
+            raise ValueError(
+                "selected runtime is absent from the pinned Linux VM profile"
+            )
         workspace = Path(os.path.abspath(policy.working_dir))
         for parent in (workspace, *workspace.parents):
             if parent.is_symlink():
                 raise ValueError("symlinked project roots are unsupported")
         if set(map(os.path.abspath, policy.read_allowed_paths)) != {str(workspace)}:
             raise ValueError("VM requires one explicitly granted project directory")
-        _bounded_project(workspace, policy)
-        _validate_mapping_root(workspace, policy.deny_paths)
+        exclusions = _TOOL_EXCLUDED_NAMES if policy.linux_vm_tool else _HOST_STATE_NAMES
+        _bounded_project(workspace, policy, excluded_names=exclusions)
+        _validate_mapping_root(workspace, policy.deny_paths, excluded_names=exclusions)
         with tempfile.TemporaryDirectory(prefix="apeir-linux-vm-") as temporary:
             temporary = Path(temporary)
             staged, _ = _stage_mappings(
-                [(workspace, "/project", True)], temporary / "snapshot", policy
+                [(workspace, "/project", True)],
+                temporary / "snapshot",
+                policy,
+                excluded_names=exclusions,
             )
-            input_digest = _tree_digest(staged[0][0])[0]
+            input_digest, _, input_bytes_count = _tree_digest(staged[0][0])
             key, nonce = os.urandom(32), os.urandom(16).hex()
             initrd = temporary / "input.cpio.gz"
             with initrd.open("wb") as handle:
@@ -308,7 +392,7 @@ def run(policy: SandboxPolicy, input_bytes: bytes | None = None) -> SandboxResul
                 "-device",
                 "virtio-rng-pci,rng=apeir-rng",
                 "-m",
-                str(policy.max_memory_bytes // 1024**2 + 192),
+                str(_guest_memory_mib(policy, profile, input_bytes_count)),
                 "-smp",
                 "1",
                 "-nodefaults",
