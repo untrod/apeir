@@ -15,8 +15,15 @@ from nous_runtime.work.models import work_timestamp
 from tests.work.test_work_deliberation import StubFacade
 
 
-@pytest.fixture
-def original_test(tmp_path, monkeypatch):
+@pytest.fixture(
+    params=[
+        ("python-unittest", "", "Ran 2 tests in 0.01s\n\nOK\n"),
+        ("pytest", "2 passed in 0.01s\n", ""),
+        ("vitest", "     Tests  2 passed (2)\n", ""),
+    ]
+)
+def original_test(tmp_path, monkeypatch, request):
+    profile, stdout, stderr = request.param
     harness = WorkHarness(tmp_path)
     work = harness.create("Fix the code in this repository")
     revision = work.plan.revision
@@ -52,8 +59,8 @@ def original_test(tmp_path, monkeypatch):
         lambda *a, **kw: SimpleNamespace(
             ok=True,
             returncode=0,
-            stdout="",
-            stderr="Ran 2 tests in 0.01s\n\nOK\n",
+            stdout=stdout,
+            stderr=stderr,
             runtime_seconds=0.01,
             limit_exceeded=False,
             sandbox_id="explicit-vm-fixture",
@@ -65,7 +72,9 @@ def original_test(tmp_path, monkeypatch):
         ),
     )
     result = execute_runtime_capability(
-        "project.run_tests", {"target": "."}, workspace_root=tmp_path
+        "project.run_tests",
+        {"target": ".", "profile": profile},
+        workspace_root=tmp_path,
     )
     assert result["test_outcome"] == "PASS"
     work.observations.append(
@@ -280,7 +289,8 @@ def failed_readonly_test(tmp_path, monkeypatch, request):
     result = execute_runtime_capability(
         "project.run_tests", arguments, workspace_root=tmp_path
     )
-    assert result["test_outcome"] == "FAIL" and result["ok"] is False
+    assert result["test_outcome"] == ("UNKNOWN" if mode == "timeout" else "FAIL")
+    assert result["ok"] is False
     digest = AgentLoop._arguments_digest(arguments)
     work.observations.append(
         {

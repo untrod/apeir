@@ -384,6 +384,7 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
   const selectProfile = (value: string) => {
     setProfile(value);
     if (value === "pytest" || value === "python-unittest") setRunTarget("tests");
+    else if (value === "vitest") setRunTarget(".");
     else if (value === "cargo-test") setRunTarget("");
     else if (filePath) setRunTarget(filePath);
   };

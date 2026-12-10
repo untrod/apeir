@@ -69,6 +69,8 @@ class SandboxPolicy:
     require_strong_isolation: bool = True
     # Host-side cancellation marker; never relies on a live guest workspace mapping.
     cancel_file: str = ""
+    # Internal selector for optional tools installed in the pinned Linux VM.
+    linux_vm_tool: str = ""
 
     def validate(self) -> list[str]:
         """Validate the policy. Returns list of issues (empty = valid)."""
@@ -160,12 +162,16 @@ class ProcessSandbox:
         started = time.monotonic()
         security = self.security_report()
         if not security["strong"]:
+            detail = (
+                f"{self.policy.linux_vm_tool} requires a verified Linux VM profile "
+                "with that test runner provisioned"
+                if self.policy.linux_vm_tool
+                else "the current backend does not enforce filesystem, network, "
+                "environment, and process-spawn boundaries"
+            )
             return SandboxResult(
                 exit_code=-1,
-                stderr=(
-                    "STRICT_SANDBOX_UNAVAILABLE: the current backend does not "
-                    "enforce filesystem, network, environment, and process-spawn boundaries"
-                ),
+                stderr=f"STRICT_SANDBOX_UNAVAILABLE: {detail}",
                 wall_time_seconds=time.monotonic() - started,
                 availability_state="unavailable",
                 security_grade=str(security["grade"]),
@@ -229,14 +235,22 @@ class ProcessSandbox:
                         ]
                     ),
                     "unenforced_controls": (),
-                    "supported_scope": "pinned_python_readonly_project",
+                    "supported_scope": (
+                        "pinned_test_tool_readonly_project"
+                        if self.policy.linux_vm_tool
+                        else "pinned_python_readonly_project"
+                    ),
                     "trust_assumptions": (
                         "host_os_and_local_user_trusted",
                         "operator_provisioned_digest_pinned_vm_inputs",
                         "business_result_requires_independent_verifier",
                     ),
                 }
-        if sys.platform == "win32" and self.policy.isolation_level == "strict":
+        if (
+            sys.platform == "win32"
+            and self.policy.isolation_level == "strict"
+            and not self.policy.linux_vm_tool
+        ):
             from nous_runtime.kernel.windows_sandbox import executable_path
 
             if executable_path() and not self.policy.network_allowed:

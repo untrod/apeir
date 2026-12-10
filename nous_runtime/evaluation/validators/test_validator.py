@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from nous_runtime.capability.runtime_executor import PROJECT_TEST_FRAMEWORKS
 from nous_runtime.evaluation.models import EvaluationEvidence
 from nous_runtime.evaluation.schema import EvaluationDimension, EvidenceKind
 from nous_runtime.core.redaction import redact_sensitive_data
@@ -127,6 +128,38 @@ class TestValidator:
             "test_count": total if counts is not None else None,
         }
 
+    @staticmethod
+    def vitest_outcome(
+        stdout: str, exit_code: int, *, complete: bool
+    ) -> dict[str, Any]:
+        counts = None
+        total = None
+        summaries = re.findall(
+            r"(?m)^\s*Tests\s+((?:\d+ (?:passed|failed|skipped|todo)"
+            r"(?: \| )?)+) \((\d+)\)[ \t]*$",
+            stdout,
+        )
+        if len(summaries) == 1:
+            summary, expected = summaries[0]
+            fields = re.findall(r"(\d+) (passed|failed|skipped|todo)", summary)
+            reported = {key: int(value) for value, key in fields}
+            if len(reported) == len(fields) and sum(reported.values()) == int(expected):
+                counts = reported
+                total = int(expected)
+        passed = (
+            complete
+            and exit_code == 0
+            and counts is not None
+            and counts.get("passed", 0) > 0
+            and not counts.get("failed", 0)
+        )
+        return {
+            "test_framework": "vitest",
+            "test_outcome": "PASS" if passed else "FAIL" if exit_code else "UNKNOWN",
+            "test_counts": counts,
+            "test_count": total,
+        }
+
     def validate(
         self, target: Any, context: dict[str, Any] | None = None
     ) -> list[EvaluationEvidence]:
@@ -167,7 +200,7 @@ class TestValidator:
                 raise ValueError("test Run has no unique canonical completion receipt")
             payload = completed[0].payload
             profile = payload.get("profile")
-            if profile not in {"pytest", "python-unittest"}:
+            if not isinstance(profile, str) or profile not in PROJECT_TEST_FRAMEWORKS:
                 raise ValueError("the recorded profile is not a supported test runner")
             exit_code = payload.get("exit_code")
             if type(exit_code) is not int:
@@ -188,15 +221,26 @@ class TestValidator:
                 and payload.get("ok") is True
                 and not payload.get("limit_exceeded")
             )
-            parsed = (
-                self.unittest_outcome(streams["stderr"], exit_code, complete=complete)
-                if profile == "python-unittest"
-                else self.pytest_outcome(
+            if profile == "python-unittest":
+                parsed = self.unittest_outcome(
+                    streams["stderr"], exit_code, complete=complete
+                )
+            elif profile == "pytest":
+                parsed = self.pytest_outcome(
                     streams["stdout"], exit_code, complete=complete
                 )
-            )
+            else:
+                parsed = self.vitest_outcome(
+                    streams["stdout"], exit_code, complete=complete
+                )
             framework = parsed["test_framework"]
-            outcome = parsed["test_outcome"]
+            outcome = (
+                "UNKNOWN"
+                if payload.get("availability_state") == "unavailable"
+                or payload.get("limit_exceeded")
+                or exit_code < 0
+                else parsed["test_outcome"]
+            )
             counts = parsed["test_counts"]
             total = (
                 counts["run"]

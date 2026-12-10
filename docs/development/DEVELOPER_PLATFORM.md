@@ -35,9 +35,9 @@ does not delay loading or submit work.
 - [Project tests](../operations/guides/USER_GUIDE.md#professional-workbench): the governed test profile and its environment requirements.
 
 The Work host uses the existing `run_project_tests` capability after file approval.
-Its read-only unittest profile supports local project imports and package-relative
-tests. Approval, original test records and Artifact integrity are separate checks;
-there is no unrestricted terminal fallback.
+The qualified Linux VM supports read-only unittest, pytest and Vitest profiles
+when the required tools are provisioned. Approval, original test records and
+Artifact integrity are separate checks.
 
 A completed assertion failure from the strict test VM can send Work back to
 source inspection without an extra resume action. Work checks the original test

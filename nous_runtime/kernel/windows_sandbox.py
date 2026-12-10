@@ -355,7 +355,9 @@ def _build_mappings(
     return mappings, translations
 
 
-def _validate_mapping_root(root: Path, deny_paths: list[str]) -> None:
+def _validate_mapping_root(
+    root: Path, deny_paths: list[str], *, excluded_names: frozenset[str] = frozenset()
+) -> None:
     """Reject scopes WSB cannot represent without broadening authority."""
     if root == Path(root.anchor):
         raise ValueError("mapping an entire volume is forbidden")
@@ -372,7 +374,12 @@ def _validate_mapping_root(root: Path, deny_paths: list[str]) -> None:
     # WSB exposes entire directories. Reject existing reparse points and hard
     # links; live mapping TOCTOU still requires post-boot adversarial validation.
     for current, directories, files in os.walk(root, followlinks=False):
+        directories[:] = [
+            name for name in directories if name.casefold() not in excluded_names
+        ]
         for name in directories + files:
+            if name.casefold() in excluded_names:
+                continue
             path = Path(current) / name
             info = path.lstat()
             if getattr(info, "st_file_attributes", 0) & 0x400 or path.is_symlink():
@@ -395,6 +402,8 @@ def _stage_mappings(
     mappings: list[tuple[Path, str, bool]],
     staging_root: Path,
     policy: SandboxPolicy,
+    *,
+    excluded_names: frozenset[str] = _HOST_STATE_NAMES,
 ) -> tuple[list[tuple[Path, str, bool]], list[tuple[Path, Path, str]]]:
     """Snapshot untrusted policy mappings, not trusted runtime/control folders."""
     staged: list[tuple[Path, str, bool]] = []
@@ -410,7 +419,7 @@ def _stage_mappings(
             staged.append((host, guest, readonly))
             continue
         destination = staging_root / f"input-{index}"
-        source_before = _tree_digest(host)
+        source_before = _tree_digest(host, excluded_names=excluded_names)
         _, files, size = source_before
         total_files += files
         total_bytes += size
@@ -421,10 +430,17 @@ def _stage_mappings(
             raise ValueError("read-only input snapshot exceeds staging limits")
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(
-            host, destination, copy_function=shutil.copy2, ignore=_ignore_host_state
+            host,
+            destination,
+            copy_function=shutil.copy2,
+            ignore=lambda _, names: [
+                name for name in names if name.casefold() in excluded_names
+            ],
         )
-        staged_digest, staged_files, staged_size = _tree_digest(destination)
-        source_after = _tree_digest(host)
+        staged_digest, staged_files, staged_size = _tree_digest(
+            destination, excluded_names=excluded_names
+        )
+        source_after = _tree_digest(host, excluded_names=excluded_names)
         if source_before != source_after or source_before != (
             staged_digest,
             staged_files,
@@ -499,19 +515,21 @@ def _commit_writable_mappings(
         _validate_mapping_root(host, deny_paths)
 
 
-def _tree_digest(root: Path) -> tuple[str, int, int]:
+def _tree_digest(
+    root: Path, *, excluded_names: frozenset[str] = _HOST_STATE_NAMES
+) -> tuple[str, int, int]:
     digest = hashlib.sha256()
     count = 0
     size = 0
     paths = []
     for current, directories, files in os.walk(root, followlinks=False):
         directories[:] = [
-            name for name in directories if name.casefold() not in _HOST_STATE_NAMES
+            name for name in directories if name.casefold() not in excluded_names
         ]
         paths.extend(
             Path(current) / name
             for name in directories + files
-            if name.casefold() not in _HOST_STATE_NAMES
+            if name.casefold() not in excluded_names
         )
     for path in sorted(paths, key=lambda item: item.relative_to(root).as_posix()):
         relative = path.relative_to(root).as_posix().encode("utf-8")

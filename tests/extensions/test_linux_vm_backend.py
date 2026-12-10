@@ -78,6 +78,28 @@ def test_profile_inventory_is_verified_before_any_host_process(profile):
         linux_vm.load_profile()
 
 
+def test_optional_tools_require_a_valid_pinned_v2_inventory(profile, monkeypatch):
+    _, path, value = profile
+    policy = SandboxPolicy(executable=sys.executable, linux_vm_tool="vitest")
+    assert not linux_vm.supported(policy)
+
+    def pin():
+        path.write_text(json.dumps(value))
+        monkeypatch.setenv("APEIR_LINUX_VM_PROFILE_SHA256", linux_vm._digest(path))
+
+    value.update(schema_version=2, test_tools=["vitest"], image_unpacked_bytes=1024)
+    pin()
+    assert linux_vm.supported(policy)
+    assert linux_vm.provisioned_tools(sys.executable) == {"vitest"}
+    assert not linux_vm.supported(
+        SandboxPolicy(executable=sys.executable, linux_vm_tool="pytest")
+    )
+
+    value["test_tools"] = ["vitest", "vitest"]
+    pin()
+    assert not linux_vm.supported(policy)
+
+
 @pytest.mark.parametrize("name", ["../escape", "/absolute", r"library\escape"])
 def test_profile_paths_cannot_escape(profile, monkeypatch, name):
     _, path, value = profile

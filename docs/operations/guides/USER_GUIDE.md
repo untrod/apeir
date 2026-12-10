@@ -356,7 +356,7 @@ replacements are atomic and retain recovery copies under
 `.nous/backups/workbench/<run_id>/`.
 
 Execution uses installed fixed profiles: `python`, `python-compile`, `pytest`,
-`python-unittest`, `node` and `cargo-test`, with bounded workspace-relative targets, network denial,
+`python-unittest`, `vitest`, `node` and `cargo-test`, with bounded workspace-relative targets, network denial,
 time/output limits and ProcessSandbox admission. Inspect command, directory,
 stdout/stderr, exit status and original Run/EventStream. Missing strict isolation
 is BLOCKED; there is no unrestricted host-Shell fallback. Controlled Commands
@@ -364,8 +364,9 @@ and ProcessSession logs/stdin are not a complete interactive PTY or Git Studio.
 Model-facing command/move/remove shortcuts without durable admission stay unavailable.
 
 For a standard-library Python project, select **python-unittest** and its test
-directory. This read-only profile can use the qualified Linux VM when an operator
-has provisioned it. The result distinguishes command completion from reported
+directory. On Linux, **pytest** and **vitest** require the respective tools in the
+[operator-reviewed test VM](../deployment/DEPLOYMENT.md#add-pytest-or-vitest).
+The result distinguishes command completion from reported
 `PASS`, `FAIL` or `UNKNOWN` tests and links the original Run and Artifact. Empty or
 all-skipped suites do not pass. Model tools use the same profile after approval.
 Evaluation only inspects the recorded Run; opening a report does not run tests.
@@ -376,7 +377,7 @@ the same approval path and keeps the original test result; a second terminal or
 Git command is not needed to verify that Proposal. A missing VM, failed suite or
 uncertain response remains visible and cannot be cleared by a model's summary.
 
-A completed read-only unittest failure can be inspected by explicitly resuming
+A completed read-only test failure can be inspected by resuming
 its original Work. This retains the failed result and lets the host return to
 source analysis; it does not repeat the test. A new edit or test still requires
 its own admission. Missing receipts, timeouts and uncertain effects remain blocked.

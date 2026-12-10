@@ -2,7 +2,27 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from nous_runtime.evaluation.validators.test_validator import TestValidator
+
+
+@pytest.mark.parametrize(
+    ("stdout", "exit_code", "complete", "expected"),
+    [
+        ("     Tests  2 passed | 1 skipped (3)\n", 0, True, "PASS"),
+        ("     Tests  1 failed | 2 passed (3)\n", 1, False, "FAIL"),
+        ("     Tests  3 skipped (3)\n", 0, True, "UNKNOWN"),
+        ("     Tests  2 passed (3)\n", 0, True, "UNKNOWN"),
+        ("     Tests  2 passed (2)\n", 0, False, "UNKNOWN"),
+        ("Tests  2 passed (2)\nTests  2 passed (2)\n", 0, True, "UNKNOWN"),
+    ],
+)
+def test_vitest_report_requires_a_complete_consistent_summary(
+    stdout, exit_code, complete, expected
+):
+    result = TestValidator.vitest_outcome(stdout, exit_code, complete=complete)
+    assert result["test_outcome"] == expected
 
 
 def test_test_evaluation_never_starts_a_host_test_process(tmp_path, monkeypatch):
