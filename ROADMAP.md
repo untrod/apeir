@@ -26,8 +26,8 @@ authority or execution.
 | NATIVE_INSTALL_READY | PENDING | Requires current-version Windows 10 x64 GUI, install, upgrade, restart, uninstall and Defender checks. No such host is attached. |
 | RELEASE_READY | BLOCKED | Installed lifecycle, signing, supply-chain review and explicit publication authorization remain required. No stable Release is claimed. |
 
-Windows ARM64 now has a separate [unsigned Portable/NSIS preview](https://github.com/untrod/apeir/actions/runs/47638221410/artifacts/15984985482),
-source `e483f0e414d2bf72b0a39121959dd210fccd62fb`. Full Windows11 ARM64 build and installed-sidecar checks
+Windows ARM64 now has a separate [unsigned Portable/NSIS preview](https://github.com/untrod/apeir/actions/runs/48972501836/artifacts/16618890340),
+source `a169fb87d6ad809ce5d8e6a51ed71c1c15d3b9f6`. Full Windows11 ARM64 build and installed-sidecar checks
 passed; Windows10 tablet GUI, drivers and installation lifecycle remain PENDING.
 Existing x64 component fields and the frozen Kernel source are unchanged.
 See the [ARM64 scope](docs/operations/deployment/WINDOWS_10_ARM64_LOCAL.md).
