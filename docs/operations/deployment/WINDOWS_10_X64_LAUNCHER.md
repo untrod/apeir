@@ -200,10 +200,10 @@ checks do not alter the reviewed Kernel hashes or remove licensing/install gates
 ## Current native command-qualified build
 
 The current unsigned Windows x64 package was built from
-`e483f0e414d2bf72b0a39121959dd210fccd62fb`. The official launcher completed
+`a169fb87d6ad809ce5d8e6a51ed71c1c15d3b9f6`. The official launcher completed
 full-mode validation and the Kernel, Worker and Runtime smoke.
-[Download Setup and Portable](https://github.com/untrod/apeir/actions/runs/47638221637/artifacts/15984737310)
-with GitHub sign-in. [Release Preflight](https://github.com/untrod/apeir/actions/runs/47642961681)
+[Download Setup and Portable](https://github.com/untrod/apeir/actions/runs/48972504418/artifacts/16617428841)
+with GitHub sign-in. [Release Preflight](https://github.com/untrod/apeir/actions/runs/48978400780)
 verified the exact package and ran NSIS installation, installed-sidecar smoke
 and uninstall on Windows Server 2025 x64. Windows 10 GUI and lifecycle testing
 is pending.

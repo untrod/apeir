@@ -1,7 +1,7 @@
 # Install APEIR on Windows
 
-[**Download x64**](https://github.com/untrod/apeir/actions/runs/47638221637/artifacts/15984737310) ·
-[**Download ARM64**](https://github.com/untrod/apeir/actions/runs/47638221410/artifacts/15984985482) ·
+[**Download x64**](https://github.com/untrod/apeir/actions/runs/48972504418/artifacts/16617428841) ·
+[**Download ARM64**](https://github.com/untrod/apeir/actions/runs/48972501836/artifacts/16618890340) ·
 [Version and checksums](QUICK_START.md#download-metadata)
 
 Each bundle contains Setup and Portable. You do not need to install Python,
@@ -64,8 +64,8 @@ in PowerShell. Set `$apeirArch` to `arm64` for Windows on Arm:
 ```powershell
 $apeirArch = 'x64' # or 'arm64'
 $apeirPackages = @{
-    x64 = @{ Run = '47638221637'; Setup = 'd21217e196c61ea23a02c63bcd0457e2b743328ed1c230e09fcb98980724cdfe'; Portable = '2560de44d762d14d913856cc03fd1bf8f67a045b45af3cbdd9b5ebc1e0ab401e' }
-    arm64 = @{ Run = '47638221410'; Setup = '4c2e55243eb079a2c3486af260ca7231435a3f929e015711594eb5019c008c1b'; Portable = 'e068d68f974d1d8774abbd1026d82b0b56d0ad31091a44b162a45fe6ae042c03' }
+    x64 = @{ Run = '48972504418'; Setup = '4f6ad2eca471fe91a1db525fa21c02948792f330062c3d5e79c994e590f55417'; Portable = 'ea8a4abd90a869841c00e531a8778a0ea524b0492c4723830a6fe06775d9af09' }
+    arm64 = @{ Run = '48972501836'; Setup = '45867ad92f18e72ed77551d2ec9c12365da9bf75aa8c4f2636d65e56f832652c'; Portable = '1e59398beb04c75f38a4ca5f9c6da8f53cc14cfb9d7b82cfef87673963482e01' }
 }
 if (!$apeirPackages.ContainsKey($apeirArch)) { throw 'Choose x64 or arm64' }
 $apeirPackage = $apeirPackages[$apeirArch]
