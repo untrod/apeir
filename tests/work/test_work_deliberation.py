@@ -327,6 +327,14 @@ def test_model_deliberator_maps_native_patch_call_to_action_envelope(
     assert not request.response_schema
     assert [item["function"]["name"] for item in request.tools] == ["patch_file"]
     payload = json.loads(request.messages[1]["content"])
+    assert payload["available_tools"] == ["patch_file"]
+    assert payload["work"]["loaded_tools"] == [
+        {"tool_id": "patch_file", "effect_class": "write"}
+    ]
+    assert (
+        request.tools[0]["function"]["parameters"]
+        == snapshot.loaded_tools["patch_file"]["input_schema"]
+    )
     assert payload["execution_progress"] == {
         "phase": "ACT",
         "evidence_sufficient": True,
@@ -1073,3 +1081,121 @@ def test_work_cli_lists_durable_runs_without_loading_a_model(tmp_path):
 
     assert result.exit_code == 0
     assert created.run_id in result.stdout
+
+
+@pytest.mark.parametrize(
+    "source,expected,rejected",
+    [
+        ('__version__ = "3.1"\n', '.__version__ = "3.1"', True),
+        ("first\r\nsecond\r\n", "first\nsecond\n", False),
+        ("first\r\nsecond\r\n", "not present", True),
+        ("repeat\nrepeat", "repeat", True),
+        ("line", "line\n", True),
+        ("line\n", "line", False),
+    ],
+)
+def test_native_patch_preflight_uses_only_a_complete_recorded_read(
+    tmp_path, source, expected, rejected
+):
+    import hashlib
+    from nous_runtime.work.deliberation import InvalidModelDecision
+
+    harness = WorkHarness(tmp_path)
+    snapshot = harness.create("Fix the code in this repository")
+    snapshot.loaded_tools["patch_file"] = {
+        "tool_id": "patch_file",
+        "effect_class": "write",
+        "input_schema": {"type": "object"},
+    }
+    read = {
+        "path": "src/example.py",
+        "start_line": 1,
+        "content": "\n".join(source.splitlines()),
+        "sha256": hashlib.sha256(source.encode()).hexdigest(),
+    }
+    snapshot.observations.append(
+        {
+            "kind": "tool",
+            "tool": "read_file",
+            "ok": True,
+            "plan_revision": snapshot.plan.revision,
+            "result": read,
+        }
+    )
+    facade = StubFacade(
+        None,
+        tool_calls=(
+            {
+                "name": "patch_file",
+                "arguments": {
+                    "path": read["path"],
+                    "expected": expected,
+                    "replacement": "next",
+                },
+            },
+        ),
+    )
+    decide = ModelWorkDeliberator(facade)
+    if rejected:
+        with pytest.raises(InvalidModelDecision) as error:
+            decide(harness.context_for(snapshot))
+        assert error.value.code == "MODEL_PATCH_CONTEXT_INVALID"
+        assert len(facade.requests) == 1
+    else:
+        assert decide(harness.context_for(snapshot)).tool_name == "patch_file"
+    read["content"] = "partial or redacted"
+    assert decide(harness.context_for(snapshot)).tool_name == "patch_file"
+
+
+def test_grouped_edit_limits_native_actions_and_keeps_digest_with_host(tmp_path):
+    from nous_runtime.chat.agent_tools import WorkspaceToolRuntime
+    from nous_runtime.work.deliberation import InvalidModelDecision
+
+    harness = WorkHarness(tmp_path)
+    snapshot = harness.create(
+        "Fix the code in this repository", constraints={"group_file_edits": True}
+    )
+    for spec in WorkspaceToolRuntime(
+        str(tmp_path), allow_mutations=True
+    ).specifications():
+        tool = spec["function"]
+        name = tool["name"]
+        if name in {"write_file", "write_files", "patch_file"}:
+            snapshot.loaded_tools[name] = {
+                "tool_id": name,
+                "effect_class": "write",
+                "input_schema": tool["parameters"],
+            }
+    snapshot.observations.append(
+        {
+            "kind": "tool",
+            "tool": "read_file",
+            "ok": True,
+            "plan_revision": snapshot.plan.revision,
+            "result": {"path": "src/example.py", "sha256": "d" * 64},
+        }
+    )
+    files = [
+        {"path": "src/example.py", "content": "updated"},
+        {"path": "tests/new.py", "content": "new"},
+    ]
+    call = {"name": "write_files", "arguments": {"files": files}}
+    facade = StubFacade(None, tool_calls=(call,))
+    decide = ModelWorkDeliberator(facade)
+    context = harness.context_for(snapshot)
+    assert decide(context).tool_arguments == call["arguments"]
+    assert [tool["function"]["name"] for tool in facade.requests[0].tools] == [
+        "write_files"
+    ]
+    assert "expected_sha256" not in json.dumps(facade.requests[0].tools)
+    assert "expected_sha256" in json.dumps(snapshot.loaded_tools["write_files"])
+    files[1]["expected_sha256"] = "sha256:invented"
+    with pytest.raises(InvalidModelDecision):
+        decide(context)
+    facade.tool_calls = ({"name": "write_file", "arguments": files[0]},)
+    with pytest.raises(InvalidModelDecision):
+        decide(context)
+    del snapshot.loaded_tools["write_files"]
+    assert not decide._native_action_tools(
+        harness.context_for(snapshot), {"phase": "ACT"}
+    )

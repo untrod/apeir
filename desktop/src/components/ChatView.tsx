@@ -543,6 +543,8 @@ function ChatSession({
     try {
       const payload = {
         objective: text, preferred_model: constraints.model_id,
+        ...(constraints.group_file_edits && !readOnly && constraints.agent_mode !== "read_only"
+          ? { constraints: { group_file_edits: true } } : {}),
         read_only: readOnly || constraints.agent_mode === "read_only",
         conversation_id: conversationId,
       };

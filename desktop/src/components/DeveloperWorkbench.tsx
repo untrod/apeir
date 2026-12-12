@@ -175,7 +175,7 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
     const controller = getConfig().url; setSelectedRun(runId); setEvents([]);
     try {
       assertConnection();
-      const result = await fetchRunEvents(runId);
+      const result = await fetchRunEvents(runId, 0, undefined, "include");
       assertConnection();
       if (controller !== getConfig().url) throw new Error("Controller changed; reopen original evidence.");
       if (read === eventRead.current) setEvents(result.events);

@@ -92,6 +92,23 @@ describe("unsupported Chat attachments", () => {
     expect(screen.getByDisplayValue("Auto model")).not.toBeDisabled();
   });
 
+  it("requests a grouped review only for an explicit writable Work", () => {
+    const run = vi.fn().mockReturnValue(false), send = vi.fn().mockReturnValue(false);
+    render(<Composer {...props} onRunWork={run} onSend={send} />);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Edit two files" } });
+    fireEvent.click(screen.getByLabelText("Review files together"));
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(send).toHaveBeenCalledWith("Edit two files", [], { agent_mode: "chat" });
+    const button = screen.getByRole("button", { name: "Run as Work" });
+    fireEvent.click(button);
+    expect(run).toHaveBeenCalledWith("Edit two files", { agent_mode: "chat", group_file_edits: true });
+    fireEvent.change(screen.getByLabelText("Mode"), { target: { value: "read_only" } });
+    expect(screen.queryByLabelText("Review files together")).toBeNull();
+    fireEvent.click(button);
+    expect(run).toHaveBeenLastCalledWith("Edit two files", { agent_mode: "read_only" });
+  });
+
   it("keeps explicit Work available and sends selected files in the supplied read-only mode", () => {
     const send = vi.fn(), run = vi.fn().mockResolvedValue(false);
     const view = render(<Composer {...props} onSend={send} onRunWork={run} />);

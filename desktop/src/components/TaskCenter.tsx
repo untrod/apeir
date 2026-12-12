@@ -27,13 +27,14 @@ interface TaskCenterProps {
   onTraceClick: (traceId: string) => void;
   onConversationClick?: (conversationId: string) => void;
   onApprovalClick?: (requestId: string) => void;
+  onOpenModels?: () => void;
 }
 
 export function TaskCenter(props: TaskCenterProps) {
   const version = useRuntimeConfigVersion();
   return <TaskCenterSession key={version} {...props} />;
 }
-function TaskCenterSession({ onTaskClick, onWorkClick, onTraceClick, onConversationClick, onApprovalClick }: TaskCenterProps) {
+function TaskCenterSession({ onTaskClick, onWorkClick, onTraceClick, onConversationClick, onApprovalClick, onOpenModels }: TaskCenterProps) {
   const { locale } = useTheme();
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
   const allTasks = useTasks();
@@ -101,6 +102,7 @@ function TaskCenterSession({ onTaskClick, onWorkClick, onTraceClick, onConversat
               onTraceClick={onTraceClick}
               onConversationClick={onConversationClick}
               onApprovalClick={onApprovalClick}
+              onOpenModels={onOpenModels}
             />
           ))
         )}
@@ -113,12 +115,13 @@ function TaskCenterSession({ onTaskClick, onWorkClick, onTraceClick, onConversat
 // Task Row
 
 
-function TaskRow({ task, onTaskClick, onTraceClick, onConversationClick, onApprovalClick }: {
+function TaskRow({ task, onTaskClick, onTraceClick, onConversationClick, onApprovalClick, onOpenModels }: {
   task: Task;
   onTaskClick: (id: string) => void;
   onTraceClick: (id: string) => void;
   onConversationClick?: (id: string) => void;
   onApprovalClick?: (requestId: string) => void;
+  onOpenModels?: () => void;
 }) {
   const { locale } = useTheme();
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
@@ -150,9 +153,10 @@ function TaskRow({ task, onTaskClick, onTraceClick, onConversationClick, onAppro
     }
   };
 
-  const canCancel = ["created", "queued", "planning", "dispatching", "running", "waiting_for_model", "waiting_for_node", "waiting_user", "blocked", "recovering", "paused"].includes(task.status);
+  const awaitingWorkApproval = task.task_kind === "work" && task.status === "awaiting_approval";
+  const canCancel = awaitingWorkApproval || ["created", "queued", "planning", "dispatching", "running", "waiting_for_model", "waiting_for_node", "waiting_user", "blocked", "recovering", "paused"].includes(task.status);
   const canPause = ["planning", "running", "dispatching", "recovering"].includes(task.status);
-  const canResume = task.recoverable && (task.status === "paused" || task.task_kind === "work" && task.status === "waiting_user");
+  const canResume = task.recoverable && (awaitingWorkApproval || task.status === "paused" || task.task_kind === "work" && task.status === "waiting_user");
   const canRetry = task.status === "failed" && task.recoverable && task.task_kind !== "work";
   const navigate = (action: () => void) => { try { current(); action(); } catch { /* The retired view cannot retarget a new Controller. */ } };
 
@@ -215,6 +219,10 @@ function TaskRow({ task, onTaskClick, onTraceClick, onConversationClick, onAppro
           {task.error && <div style={{ marginBottom: space.md }}>
             {task.task_kind === "work" && task.status === "waiting_user" && task.error.startsWith("MODEL_") ? <>
               <p role="status" style={{ color: colors.warning, fontSize: typo.sm }}>{t("Check the model settings or task instructions, then resume this task.", "请检查模型设置或任务说明，再恢复原任务。")}</p>
+              {task.error.startsWith("MODEL_ROUTE_UNAVAILABLE:") && <p style={{ fontSize: typo.sm }}>
+                {t("Check the selected model and limits. File and test actions also need tool calling and structured output.", "请核对所选模型和用量限制。修改文件和运行测试还需要工具调用与结构化输出。")}
+              </p>}
+              {onOpenModels && <button type="button" style={btnSecondary} onClick={() => navigate(onOpenModels)}>{t("Open Models", "打开模型管理")}</button>}
               <details><summary>{t("Technical details", "技术详情")}</summary><p style={{ fontSize: typo.xs, overflowWrap: "anywhere" }}>{task.error}</p></details>
             </> : <p role="alert" style={{ color: colors.danger, fontSize: typo.sm, overflowWrap: "anywhere" }}>{task.error}</p>}
           </div>}
@@ -251,6 +259,9 @@ function TaskRow({ task, onTaskClick, onTraceClick, onConversationClick, onAppro
             </div>
           )}
 
+          {awaitingWorkApproval && <p style={{ fontSize: typo.sm, color: colors.textSecondary }}>
+            {t("Open Work Activity to review the request. After your decision, resume this task to continue.", "打开任务动态审查请求。做出决定后，恢复原任务以继续。")}
+          </p>}
           {/* Actions */}
           {approvalRequest && <div style={{ marginBottom: space.md }}>
             <p role="status" style={{ fontSize: typo.sm }}>{t("Review the requested approval, then repeat the task action. Nothing has been resumed automatically.", "请先核对并批准这次操作，再次点击任务操作；系统不会自动恢复执行。")}</p>

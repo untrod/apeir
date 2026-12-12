@@ -210,7 +210,7 @@ describe("existing workspace developer panel", () => {
     expect(vi.mocked(writeWorkbenchFile).mock.calls[1]).toEqual(vi.mocked(writeWorkbenchFile).mock.calls[0]);
     expect(vi.mocked(writeWorkbenchFile).mock.calls[0]).toEqual(["a.py", "new", before]);
     await waitFor(() => expect(screen.queryByLabelText("Workbench approval")).not.toBeInTheDocument());
-    expect(fetchRunEvents).toHaveBeenCalledWith("workbench-write-1");
+    expect(fetchRunEvents).toHaveBeenCalledWith("workbench-write-1", 0, undefined, "include");
   });
 
   it("denies without resuming and never repeats a lost-response save", async () => {
@@ -270,7 +270,7 @@ describe("existing workspace developer panel", () => {
     render(<DeveloperWorkbench />);
     fireEvent.click(await screen.findByRole("button", { name: /workspace-write:a.py/ }));
     expect(await screen.findByText(/7 · file.changed · now/)).toBeInTheDocument();
-    expect(fetchRunEvents).toHaveBeenCalledWith("workbench-write-1"); expect(writeWorkbenchFile).not.toHaveBeenCalled();
+    expect(fetchRunEvents).toHaveBeenCalledWith("workbench-write-1", 0, undefined, "include"); expect(writeWorkbenchFile).not.toHaveBeenCalled();
   });
 
   it("reports UNKNOWN on execution response loss and does not retry", async () => {
