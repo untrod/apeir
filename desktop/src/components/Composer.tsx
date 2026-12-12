@@ -28,6 +28,7 @@ export interface ComposerAttachment {
 }
 
 export interface ComposerConstraints {
+  group_file_edits?: boolean;
   model_id?: string;
   node_id?: string;
   agent_mode?: "agent" | "read_only" | "chat";
@@ -95,6 +96,7 @@ export function Composer({
   const [text, setText] = useState(() => loadDraft(conversationId));
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [constraints, setConstraints] = useState<ComposerConstraints>({});
+  const [groupFileEdits, setGroupFileEdits] = useState(false);
   const mode = readOnly ? "read_only" : constraints.agent_mode ?? defaultMode;
   const [showConstraints, setShowConstraints] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -144,7 +146,10 @@ export function Composer({
     setAdmissionError("");
     submitting.current = true;
     try {
-      const submitted = { ...constraints, agent_mode: mode };
+      const submitted = {
+        ...constraints, agent_mode: mode,
+        ...(asWork && groupFileEdits && mode !== "read_only" ? { group_file_edits: true } : {}),
+      };
       const admission = asWork ? onRunWork?.(trimmed, submitted) : onSend(trimmed, attachments, submitted);
       const confirmed = admission instanceof Promise ? await admission : admission;
       if (confirmed === false) return;
@@ -156,7 +161,7 @@ export function Composer({
     } finally {
       submitting.current = false;
     }
-  }, [text, attachments, constraints, mode, disabled, streaming, onSend, onRunWork, attachmentsSupported, extendedConstraintsSupported, modelCatalogStatus, models, locale]);
+  }, [text, attachments, constraints, mode, groupFileEdits, disabled, streaming, onSend, onRunWork, attachmentsSupported, extendedConstraintsSupported, modelCatalogStatus, models, locale]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -440,9 +445,16 @@ export function Composer({
         </div>
       </div>
 
-      {onRunWork && <button style={{ ...iconBtnStyle, width: "auto", paddingInline: space.sm }} onClick={() => void submit(true)} disabled={disabled || streaming || !text.trim()}>
-        {t("Run as Work", "作为任务执行")}
-      </button>}
+      {onRunWork && <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: space.md }}>
+        <button style={{ ...iconBtnStyle, width: "auto", paddingInline: space.sm }} onClick={() => void submit(true)} disabled={disabled || streaming || !text.trim()}>
+          {t("Run as Work", "作为任务执行")}
+        </button>
+        {mode !== "read_only" && <label style={{ display: "flex", alignItems: "center", gap: space.xs, color: colors.textSecondary, fontSize: typo.xs }}>
+          <input type="checkbox" checked={groupFileEdits} disabled={disabled || streaming}
+            onChange={event => setGroupFileEdits(event.target.checked)} />
+          {t("Review files together", "合并审查文件")}
+        </label>}
+      </div>}
       {!attachmentsSupported && !admissionError && <details style={{ marginTop: space.sm, fontSize: typo.xs, color: colors.textSecondary }}><summary style={{ cursor: "pointer" }}>{t("File context", "文件上下文")}</summary><p>{t(CHAT_ATTACHMENTS_UNAVAILABLE, "请从项目中选择已保存的文件。发送前仍会检查读取与传输权限，不能直接上传附件。")}</p></details>}
       {admissionError && <div role="alert" style={{ marginTop: space.sm, fontSize: typo.xs, color: colors.danger }}>{admissionError}</div>}
 

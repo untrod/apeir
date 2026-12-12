@@ -142,12 +142,12 @@ test("extension library installs a real tool document without granting it execut
   await expect(manager.getByText("Nothing installed here yet", { exact: true })).toBeVisible();
 });
 
-test("Rejected model decisions remain recoverable across restart and the GUI resumes the original Work after independent human approval", async ({ page }, info) => {
+async function workReviewHost(page: Page, mode: "--decision-recovery" | "--file-review") {
   const directory = await mkdtemp(join(tmpdir(), "apeir-decision-browser-"));
   const selected = await port();
   const url = `http://127.0.0.1:${selected}`;
   async function host() {
-    const child = spawn(globalThis.process.env.APEIR_TEST_PYTHON || "python", [resolve("e2e/automation_host.py"), "--workspace", directory, "--port", String(selected), "--decision-recovery"], {
+    const child = spawn(globalThis.process.env.APEIR_TEST_PYTHON || "python", [resolve("e2e/automation_host.py"), "--workspace", directory, "--port", String(selected), mode], {
       cwd: directory, env: { ...globalThis.process.env, PYTHONPATH: resolve(".."), NOUS_WORKSPACE_ROOT: directory, NOUS_API_TOKEN: token, NOUS_NO_INTELLIGENCE: "1" }, stdio: "ignore",
     });
     const runtime = { process: child, directory, url }; runtimes.push(runtime);
@@ -170,6 +170,11 @@ test("Rejected model decisions remain recoverable across restart and the GUI res
     const nonce = await response.json(); expect(nonce.ok).toBe(true);
     return page.request.post(url + path, { headers: { Authorization: `Bearer ${token}`, "X-Control-Nonce": nonce.data.nonce }, data: body });
   }
+  return { directory, url, host, login, mutate };
+}
+
+test("Rejected model decisions remain recoverable across restart and the GUI resumes the original Work after independent human approval", async ({ page }, info) => {
+  const { url, host, login, mutate } = await workReviewHost(page, "--decision-recovery");
   const first = await host();
   await login();
   const objective = "Explain a bounded concept for the recovery check";
@@ -234,6 +239,66 @@ test("Rejected model decisions remain recoverable across restart and the GUI res
   expect((await list.json()).data.tasks.filter((task: { task_kind: string }) => task.task_kind === "work")).toHaveLength(1);
   await info.attach("decision-recovery-scope", { body: JSON.stringify({ real_http: true, real_browser: true, fake_idp: true, fake_model: true, original_run: id, native_installation: false }), contentType: "application/json" });
   expect(errors).toEqual([]);
+});
+
+test("Studio reviews two files before resuming the original Work across a restart", async ({ page }, info) => {
+  const { directory, url, host, login, mutate } = await workReviewHost(page, "--file-review");
+  const first = await host();
+  await login();
+  const objective = "Create version.py and VERSION with reviewed release metadata";
+  const input = { objective, read_only: false, idempotency_key: "file-review-original" };
+  const submit = () => fetch(url + "/api/v1/work", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(input) }).then(response => response.json());
+  const proposed = await submit();
+  expect(proposed.error.code).toBe("NOUS_APPROVAL_REQUIRED");
+  expect((await (await mutate(`/api/v1/approvals/${proposed.error.details.approval_request_id}/approve`, {})).json()).ok).toBe(true);
+  const admitted = await submit();
+  expect(admitted.ok, JSON.stringify(admitted)).toBe(true);
+  const id = admitted.data.work.run_id;
+  async function inspect() {
+    const response = await page.request.get(`${url}/api/v1/work/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+    return (await response.json()).data.work;
+  }
+  await expect.poll(async () => (await inspect()).state).toBe("WAITING_FOR_APPROVAL");
+  const pending = (await inspect()).pending_action;
+  expect(pending.recovery_policy).toBe("workspace_proposal");
+  const exited = new Promise<void>(done => first.once("exit", () => done()));
+  first.kill("SIGTERM"); await exited;
+  await host(); await login();
+  await page.addInitScript(({ url, token }) => { sessionStorage.setItem("nous_server_url", url); sessionStorage.setItem("nous_server_token", token); }, { url, token });
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().includes("/workspace/proposals")) writes.push(request.url());
+  });
+  await page.goto("/");
+  await revealView(page, "Tasks");
+  const tasks = page.getByRole("region", { name: "Tasks", exact: true });
+  await tasks.getByText(objective, { exact: true }).click();
+  await tasks.getByRole("button", { name: "View Work Activity" }).click();
+  const review = page.getByRole("region", { name: "Review Work files" });
+  await expect(review).toContainText("+VERSION = 2");
+  await expect(review).toContainText("+2");
+  await review.screenshot({ path: info.outputPath("two-file-review.png") });
+  await review.getByRole("button", { name: "Approve file changes" }).click();
+  await expect(review.getByRole("status")).toContainText("APPROVED");
+  await expect(readFile(join(directory, "version.py"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(readFile(join(directory, "VERSION"))).rejects.toMatchObject({ code: "ENOENT" });
+  await page.getByRole("button", { name: "Close inspector" }).click();
+  const resume = tasks.getByRole("button", { name: "Resume original task" });
+  await resume.click();
+  await tasks.getByRole("button", { name: "Review approval" }).click();
+  await page.getByRole("button", { name: "Approve Once", exact: true }).click();
+  await expect(page.getByText("Approved", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Close inspector" }).click();
+  await resume.click();
+  await expect.poll(async () => (await inspect()).state).toBe("WAITING_USER");
+  const after = await inspect();
+  expect(after.run_id).toBe(id);
+  expect(after.observations.filter((row: { recovered: boolean }) => row.recovered)).toMatchObject([
+    { result: { proposal_id: pending.proposal_id, verification: { verdict: "MATCH" } } },
+  ]);
+  expect(await readFile(join(directory, "version.py"), "utf8")).toBe("VERSION = 2\n");
+  expect(await readFile(join(directory, "VERSION"), "utf8")).toBe("2\n");
+  expect(writes).toEqual([]);
 });
 
 async function port() {
