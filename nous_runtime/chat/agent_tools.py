@@ -335,7 +335,11 @@ class WorkspaceToolRuntime:
                         {
                             "path": {"type": "string"},
                             "content": {"type": "string"},
-                            "expected_sha256": {"type": "string"},
+                            "expected_sha256": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}$",
+                                "maxLength": 64,
+                            },
                             "expected_exists": {"type": "boolean"},
                         },
                         required=("path", "content"),
@@ -346,13 +350,18 @@ class WorkspaceToolRuntime:
                         {
                             "files": {
                                 "type": "array",
+                                "minItems": 1,
                                 "maxItems": _MAX_BATCH_FILES,
                                 "items": {
                                     "type": "object",
                                     "properties": {
                                         "path": {"type": "string"},
                                         "content": {"type": "string"},
-                                        "expected_sha256": {"type": "string"},
+                                        "expected_sha256": {
+                                            "type": "string",
+                                            "pattern": "^[0-9a-f]{64}$",
+                                            "maxLength": 64,
+                                        },
                                         "expected_exists": {"type": "boolean"},
                                     },
                                     "required": ["path", "content"],
@@ -368,7 +377,11 @@ class WorkspaceToolRuntime:
                             "path": {"type": "string"},
                             "expected": {"type": "string", "minLength": 1},
                             "replacement": {"type": "string"},
-                            "expected_sha256": {"type": "string"},
+                            "expected_sha256": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}$",
+                                "maxLength": 64,
+                            },
                         },
                         required=("path", "expected", "replacement"),
                     ),
@@ -786,8 +799,12 @@ class WorkspaceToolRuntime:
                     if key in item
                 }
                 candidate["path"] = target.relative_to(self.root).as_posix()
-                if "expected_sha256" not in candidate and target.is_file():
-                    version = self._read_versions.get(candidate["path"])
+                version = self._read_versions.get(candidate["path"])
+                exists = target.is_file()
+                candidate.setdefault("expected_exists", exists)
+                if version and not exists:
+                    raise WorkbenchConflict("A previously read file is missing.")
+                if "expected_sha256" not in candidate and exists:
                     if not version:
                         raise WorkbenchConflict(
                             "Read the existing file before proposing a change and bind its original SHA-256."

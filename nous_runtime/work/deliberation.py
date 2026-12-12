@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 import re
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from graphlib import CycleError, TopologicalSorter
 from typing import Any
 
@@ -187,7 +189,17 @@ class ModelWorkDeliberator:
             "tool_capability_catalog": list(self.tool_capabilities),
             "available_tools": [self._tool_summary(item) for item in self.tools],
         }
-        if not native_tools:
+        if native_tools:
+            # The gateway supplies the complete callable schemas in request.tools.
+            # Keep policy and history in the prompt, without repeating schemas or
+            # advertising actions that cannot be selected in this phase.
+            for tool in payload["work"]["loaded_tools"]:
+                tool.pop("input_schema", None)
+                tool.pop("description", None)
+            payload["available_tools"] = [
+                self._tool_name(tool) for tool in native_tools
+            ]
+        else:
             payload["decision_schema"] = _DECISION_SCHEMA
         serialized_payload = _encode_decision_payload(payload)
         uncompacted_size = len(serialized_payload)
@@ -244,9 +256,11 @@ class ModelWorkDeliberator:
                         "or use step_id for a reasoning-only plan step. An invented tool "
                         "being unavailable is not an external prerequisite and cannot "
                         "justify blocked. Use catalog_expand before choosing a "
-                        "tool whose schema is not loaded. Prefer patch_file with exact "
-                        "read context when changing an existing source file; use full "
-                        "writes primarily for new files. An excerpt marks omitted text; "
+                        "tool whose schema is not loaded. For related changes to several "
+                        "files, use one write_files call with path and full content for "
+                        "each file, including new files. Read existing files in full "
+                        "before replacing them. For a single edit, patch_file requires "
+                        "one exact, verbatim match. An excerpt marks omitted text; "
                         "request a narrower file range or another log page if needed. "
                         "A failed observation requires "
                         "analysis before retry. On recovery, reassess current workspace "
@@ -392,7 +406,10 @@ class ModelWorkDeliberator:
             if response.error.get("type") == "ModelRoutingError":
                 configuration = (
                     "MODEL_ROUTE_UNAVAILABLE",
-                    "No configured model satisfies this request",
+                    "No configured model satisfies this request. "
+                    "Check model availability, request limits and required capabilities ("
+                    + ", ".join(sorted(request.required_capabilities))
+                    + ")",
                 )
             if (
                 response.error.get("provider_error_code")
@@ -416,7 +433,7 @@ class ModelWorkDeliberator:
                     response=response,
                 )
             try:
-                return self._native_action_decision(
+                decision = self._native_action_decision(
                     response.tool_calls[0],
                     context=context,
                     phase=phase,
@@ -428,6 +445,8 @@ class ModelWorkDeliberator:
                     code="MODEL_ACTION_INVALID",
                     response=response,
                 ) from exc
+            _check_edit_context(context, decision, response)
+            return decision
         if native_tools:
             # The frozen Worker supports automatic selection only. Enforce the
             # required action at the original Work boundary, never through prose.
@@ -514,6 +533,12 @@ class ModelWorkDeliberator:
                     code="MODEL_TOOL_UNAVAILABLE",
                     response=response,
                 )
+            if (
+                _group_file_edits(context)
+                and tool_name == "write_files"
+                and "function" in specification
+            ):
+                specification = _batch_proposal_spec(specification)
             function = specification.get("function", specification)
             schema = function.get("parameters", function.get("input_schema", {}))
             if not _valid_tool_arguments(schema, value.get("tool_arguments", {})):
@@ -523,6 +548,7 @@ class ModelWorkDeliberator:
                     response=response,
                 )
         decision = WorkDecision.from_value(value)
+        _check_edit_context(context, decision, response)
         decision_value = decision.to_dict()
         # The model can describe intent, not choose the authoritative phase.
         decision_value["phase"] = phase
@@ -536,6 +562,13 @@ class ModelWorkDeliberator:
         phase = str(progress.get("phase") or "")
         loaded = tuple(item for item in context.loaded_tools if item.get("tool_id"))
         if phase == "ACT":
+            if _group_file_edits(context):
+                return tuple(
+                    _batch_proposal_spec(self._model_tool_specification(item))
+                    for item in loaded
+                    if self._tool_effect(item) == "write"
+                    and self._tool_name(item) == "write_files"
+                )
             return tuple(
                 self._model_tool_specification(item)
                 for item in loaded
@@ -648,6 +681,82 @@ class ModelWorkDeliberator:
             "description": str(specification.get("description") or ""),
             "parameters": dict(specification.get("input_schema") or {}),
         }
+
+
+def _group_file_edits(context: WorkContext) -> bool:
+    constraints = context.goal.get("constraints")
+    return (
+        isinstance(constraints, Mapping) and constraints.get("group_file_edits") is True
+    )
+
+
+def _batch_proposal_spec(specification: dict[str, Any]) -> dict[str, Any]:
+    """Keep optional file digests with the host that read the original bytes."""
+    result = deepcopy(specification)
+    files = result["function"]["parameters"].get("properties", {}).get("files", {})
+    items = files.get("items", {})
+    if not {"expected_sha256", "expected_exists"}.intersection(
+        items.get("required", ())
+    ):
+        items.get("properties", {}).pop("expected_sha256", None)
+        items.get("properties", {}).pop("expected_exists", None)
+        items["additionalProperties"] = False
+    return result
+
+
+def _check_edit_context(context: WorkContext, decision: WorkDecision, response) -> None:
+    """Reject a provably bad model edit before dispatch, without new file access."""
+    if decision.status is not DecisionStatus.CONTINUE:
+        return
+    if _group_file_edits(context) and decision.tool_name in {
+        "patch_file",
+        "write_file",
+    }:
+        raise InvalidModelDecision(
+            "Use write_files to submit related edits for review together",
+            code="MODEL_GROUPED_EDIT_REQUIRED",
+            response=response,
+        )
+    if decision.tool_name != "patch_file":
+        return
+    args = decision.tool_arguments
+    for row in reversed(context.recent_observations):
+        result = row.get("result")
+        if (
+            row.get("kind") != "tool"
+            or row.get("tool") != "read_file"
+            or row.get("ok") is not True
+            or not isinstance(result, Mapping)
+            or result.get("path") != args.get("path")
+        ):
+            continue
+        digest = result.get("sha256")
+        content = result.get("content")
+        if not isinstance(content, str) or result.get("start_line") != 1:
+            return
+        if args.get("expected_sha256") and args["expected_sha256"] != digest:
+            return
+        # read_file joins lines with LF and omits one final newline. Only
+        # compare when these bytes reconstruct the actual read digest. Ranges,
+        # redactions and other encodings still go through normal host checks.
+        for separator in ("\n", "\r\n"):
+            text = content.replace("\n", separator)
+            for candidate in (text, text + separator):
+                if hashlib.sha256(candidate.encode()).hexdigest() != digest:
+                    continue
+                needle = (
+                    str(args.get("expected") or "")
+                    .replace("\r\n", "\n")
+                    .replace("\r", "\n")
+                )
+                if not needle or candidate.replace("\r\n", "\n").count(needle) != 1:
+                    raise InvalidModelDecision(
+                        "The patch does not match exactly once in the recorded source",
+                        code="MODEL_PATCH_CONTEXT_INVALID",
+                        response=response,
+                    )
+                return
+        return
 
 
 def _valid_tool_arguments(schema: Any, arguments: Any) -> bool:

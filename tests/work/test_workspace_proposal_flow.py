@@ -407,3 +407,22 @@ def test_response_loss_reconciles_original_files_without_replay(
     else:
         assert current["verification"]["verdict"] == "MATCH"
         assert any(item.get("recovered") for item in result.observations)
+
+
+def test_batch_never_recreates_a_previously_read_file_after_deletion(tmp_path):
+    from nous_runtime.workspace.workbench import WorkbenchConflict
+
+    runtime = WorkspaceToolRuntime(str(tmp_path), allow_mutations=True)
+    source = tmp_path / "source.py"
+    source.write_text("old", encoding="utf-8")
+    assert runtime.execute("read_file", {"path": source.name})["ok"]
+    source.unlink()
+    with pytest.raises(WorkbenchConflict, match="previously read"):
+        runtime._prepare_files(
+            [
+                {"path": "new.py", "content": "new"},
+                {"path": source.name, "content": "replaced"},
+            ]
+        )
+    assert not source.exists()
+    assert not (tmp_path / "new.py").exists()

@@ -99,5 +99,24 @@ describe("Runtime evidence inspector", () => {
     expect(navigate).toHaveBeenCalledWith({ kind: "approval", requestId: "original_approval" });
     expect(fetcher.mock.calls.find(([url]) => url.includes("after_sequence=1"))?.[0]).toContain("/original_work/events");
     expect(fetcher.mock.calls.every(([, init]) => !init.method || init.method === "GET")).toBe(true);
+    expect(fetcher.mock.calls.every(([, init]) => init.credentials === "omit")).toBe(true);
+  });
+
+  it.each([true, false])("only labels a recorded successful VM test with a snapshot as PASS (snapshot %s)", async present => {
+    const digest = "sha256:" + "b".repeat(64);
+    const navigate = vi.fn();
+    const observation = { kind: "tool", tool: "run_project_tests", ok: true, result: {
+      run_id: "test-original", test_outcome: "PASS", profile: "pytest", exit_code: 0,
+      security_grade: "strong_vm", artifact_digest: digest, input_snapshot_sha256: present ? "c".repeat(64) : undefined,
+    } };
+    const fetcher = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, data: {
+      work: { run_id: "original", state: "COMPLETED", observations: [observation] },
+    } })));
+    vi.stubGlobal("fetch", fetcher);
+    render(<DetailDrawer view={{ kind: "work", runId: "original" }} suspended onClose={vi.fn()} onNavigate={navigate} />);
+    expect(await screen.findByLabelText("Recorded test run")).toHaveTextContent(present ? "PASS" : "UNKNOWN");
+    fireEvent.click(screen.getByText("Test evidence"));
+    fireEvent.click(screen.getByRole("button", { name: "Check artifact" }));
+    expect(navigate).toHaveBeenCalledWith({ kind: "artifact", artifactId: digest });
   });
 });

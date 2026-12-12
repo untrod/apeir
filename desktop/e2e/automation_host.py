@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--workspace", required=True)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--decision-recovery", action="store_true")
+    parser.add_argument("--file-review", action="store_true")
     args = parser.parse_args()
     # Deterministic FAKE key and subject, restricted to this isolated test host.
     key = Ed25519PrivateKey.from_private_bytes(b"a" * 32)
@@ -79,7 +80,60 @@ def main():
         ),
     )
     supervisor = None
-    if args.decision_recovery:
+    if args.file_review:
+        from nous_runtime.chat.agent_tools import WorkspaceToolRuntime
+        from nous_runtime.tools import ToolCatalog
+        from nous_runtime.work import WorkSupervisor
+        from nous_runtime.work.components import WorkExecutionComponents
+        from nous_runtime.work.supervisor import _SUPERVISORS
+
+        def file_components(root, work):
+            tools = ToolCatalog()
+            tools.register_runtime(
+                WorkspaceToolRuntime(
+                    str(root),
+                    allow_mutations=not work.execution_options.get("read_only", True),
+                    subject_id="agent.apeir.work",
+                    source_work_id=work.run_id,
+                    plan_id=work.plan.plan_id,
+                )
+            )
+
+            def decision(context):
+                if any(row.get("recovered") for row in context.recent_observations):
+                    return {
+                        "status": "ask_user",
+                        "summary": "Check the applied files",
+                        "question": "Run tests?",
+                    }
+                if "propose_files" not in {
+                    tool.get("tool_id") for tool in context.loaded_tools
+                }:
+                    return {
+                        "status": "continue",
+                        "summary": "Discover",
+                        "tool_name": "catalog_expand",
+                        "tool_arguments": {"category": "files"},
+                    }
+                return {
+                    "status": "continue",
+                    "summary": "Review both files",
+                    "tool_name": "propose_files",
+                    "tool_arguments": {
+                        "files": [
+                            {"path": "version.py", "content": "VERSION = 2\n"},
+                            {"path": "VERSION", "content": "2\n"},
+                        ]
+                    },
+                }
+
+            return WorkExecutionComponents(
+                tools=tools, deliberator=decision, verifier=None
+            )
+
+        supervisor = WorkSupervisor(args.workspace, component_factory=file_components)
+        _SUPERVISORS[str(Path(args.workspace).resolve())] = supervisor
+    elif args.decision_recovery:
         from nous_runtime.model_runtime import GatewayResponse
         from nous_runtime.work import WorkHarness, WorkSupervisor, ModelWorkDeliberator
         from nous_runtime.work.components import WorkExecutionComponents

@@ -432,6 +432,8 @@ def test_explicit_model_never_falls_back_to_another_available_model(
         )
         assert result.state is RunState.WAITING_USER
         assert result.error.startswith("MODEL_ROUTE_UNAVAILABLE:")
+        assert "structured_output" in result.error
+        assert "tool_calling" not in result.error
         assert not any(
             event.event_type == "model.invoke.completed"
             for event in facade.gateway.events

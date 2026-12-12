@@ -21,6 +21,7 @@ import {
 } from "../lib/api";
 import { useRuntimeConfigVersion, type RuntimeEventEnvelope } from "../store";
 import { mergeRecentActivity } from "../lib/runtimeActivity";
+import { WorkFileReview } from "./WorkFileReview";
 import { RuntimeActivity } from "./RuntimeActivity";
 import { ContextInspector } from "./ContextInspector";
 import { toast } from "./Toast";
@@ -139,7 +140,11 @@ function TaskDetails({ taskId }: { taskId: string }) {
 function WorkDetails({ runId, suspended, onNavigate }: { runId: string; suspended: boolean; onNavigate?: DetailDrawerProps["onNavigate"] }) {
   const { locale } = useTheme();
   const t = (en: string, zh: string) => locale === "zh" ? zh : en;
-  const loader = useCallback(() => inspectWork(runId), [runId]);
+  const loader = useCallback(async () => {
+    const result = await inspectWork(runId);
+    if (result.work?.run_id !== runId) throw new Error("Original Work identity mismatch");
+    return result;
+  }, [runId]);
   const { data, loading, error, reload } = useAsync(loader);
   const [events, setEvents] = useState<RuntimeEventEnvelope[]>([]);
   const [connection, setConnection] = useState<"connecting" | RunEventStatus>("connecting");
@@ -149,6 +154,8 @@ function WorkDetails({ runId, suspended, onNavigate }: { runId: string; suspende
   const cursor = useRef(0);
   const [controller] = useState(() => getConfig().url);
   const available = !!data?.work;
+  const pending = data?.work?.pending_action as Record<string, unknown> | undefined;
+  const snapshotApproval = data?.work.state === "WAITING_FOR_APPROVAL" ? pending?.approval_request_id : undefined;
   const recordedTerminal = ["COMPLETED", "FAILED", "CANCELLED"].includes(String(data?.work?.state));
 
   useEffect(() => {
@@ -162,6 +169,9 @@ function WorkDetails({ runId, suspended, onNavigate }: { runId: string; suspende
         subscription.close();
         setFinished(true);
         if (!recordedTerminal) reload();
+      } else if (!recordedTerminal && page.some(event => event.event_type === "work.waiting_approval" &&
+        (event.payload.proposal_id || event.payload.tool === "run_project_tests") && event.payload.approval_request_id !== snapshotApproval)) {
+        reload();
       }
     }, {
       afterSequence: cursor.current, follow: !recordedTerminal, waitForCreation: false,
@@ -171,17 +181,45 @@ function WorkDetails({ runId, suspended, onNavigate }: { runId: string; suspende
       },
     });
     return () => subscription.close();
-  }, [available, finished, recordedTerminal, reload, runId, suspended]);
+  }, [available, finished, recordedTerminal, reload, runId, snapshotApproval, suspended]);
 
   const goal = data?.work?.goal as { objective?: unknown } | undefined;
   const lastWorkState = events.findLast(event => (event.event_type.startsWith("work.") || event.event_type.startsWith("run.")) && typeof event.payload.state === "string");
-  const approvalId = lastWorkState?.payload.state === "WAITING_FOR_APPROVAL" ? lastWorkState.payload.approval_request_id : undefined;
+  const waiting = !suspended && !finished && !recordedTerminal && connection !== "unavailable" &&
+    (lastWorkState?.payload.state ?? data?.work.state) === "WAITING_FOR_APPROVAL";
+  const approvalId = lastWorkState?.payload.approval_request_id ?? snapshotApproval;
+  const fileReview = pending?.recovery_policy === "workspace_proposal" || !!lastWorkState?.payload.proposal_id;
+  const testArgs = pending?.tool === "run_project_tests" && pending.approval_request_id === approvalId
+    ? pending.arguments as Record<string, unknown> | undefined : undefined;
   const running = !finished && !recordedTerminal && !suspended;
+  const observations = data?.work.observations;
+  const lastTest = Array.isArray(observations) ? observations.findLast(row =>
+    row?.kind === "tool" && row.tool === "run_project_tests") : undefined;
+  const receipt = lastTest?.result;
+  const outcome = receipt?.test_outcome === "PASS" && lastTest?.ok === true && receipt.exit_code === 0 &&
+    receipt.security_grade === "strong_vm" && /^sha256:[a-f0-9]{64}$/.test(receipt.artifact_digest) &&
+    /^[a-f0-9]{64}$/.test(receipt.input_snapshot_sha256)
+    ? "PASS" : receipt?.test_outcome === "FAIL" ? "FAIL" : "UNKNOWN";
   return <>
     {typeof goal?.objective === "string" && <p style={{ marginTop: 0, overflowWrap: "anywhere" }}>{goal.objective}</p>}
     {loading && events.length === 0 ? <LoadingView /> : error ? <ErrorView text={error} /> : null}
     {(available || events.length > 0) && <RuntimeActivity runId={runId} events={events} connection={connection} running={running} locale={locale} inspect={() => setContext(true)} />}
-    {typeof approvalId === "string" && approvalId && onNavigate && <button type="button" style={btnSecondary} onClick={() => onNavigate({ kind: "approval", requestId: approvalId })}>{t("Review approval", "查看审批")}</button>}
+    {waiting && fileReview && pending?.recovery_policy === "workspace_proposal" && approvalId === snapshotApproval &&
+      <WorkFileReview key={String(snapshotApproval)} runId={runId} pending={pending} planId={(data?.work.plan as { plan_id?: string })?.plan_id} />}
+    {waiting && testArgs && <p style={{ overflowWrap: "anywhere" }}>{t("Project tests", "项目测试")} · {String(testArgs.profile ?? "UNKNOWN")} · {String(testArgs.target ?? ".")}</p>}
+    {waiting && !fileReview && typeof approvalId === "string" && approvalId && onNavigate && <button type="button" style={btnSecondary} onClick={() => onNavigate({ kind: "approval", requestId: approvalId })}>{t("Review approval", "查看审批")}</button>}
+    {typeof receipt?.run_id === "string" && receipt.run_id && <section aria-label={t("Recorded test run", "测试运行记录")} style={{ fontSize: typo.sm, overflowWrap: "anywhere", marginBlock: space.md }}>
+      <strong>{t("Last recorded test", "上次测试")} · {outcome}</strong>
+      <p>{String(receipt.profile ?? "UNKNOWN")} · {String(receipt.target ?? "UNKNOWN")} · {t("Exit", "退出码")} {String(receipt.exit_code ?? "UNKNOWN")}</p>
+      <details>
+        <summary>{t("Test evidence", "测试证据")}</summary>
+        <p>{receipt.run_id}</p>
+        <p>{t("Input snapshot", "输入快照")} · {String(receipt.input_snapshot_sha256 ?? "UNKNOWN")}</p>
+        <p>{t("Artifact", "制品")} · {String(receipt.artifact_digest ?? "UNKNOWN")}</p>
+        {onNavigate && typeof receipt.artifact_digest === "string" && /^sha256:[a-f0-9]{64}$/.test(receipt.artifact_digest) &&
+          <button type="button" style={btnSecondary} onClick={() => onNavigate({ kind: "artifact", artifactId: receipt.artifact_digest })}>{t("Check artifact", "核对制品")}</button>}
+      </details>
+    </section>}
     {context && <ContextInspector runId={runId} controller={controller} locale={locale} onClose={() => setContext(false)} />}
     <details onToggle={event => setTechnical(event.currentTarget.open)}>
       <summary>{t("Original record", "原始记录")}</summary>

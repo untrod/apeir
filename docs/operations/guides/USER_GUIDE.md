@@ -229,6 +229,10 @@ New composers start in **Chat only**; opening a saved file for discussion
 starts in **Read only** if no mode has been selected. Select **Agent** when
 you want the model to use the available workspace tools and prepare changes.
 **Run as Work** starts a separately governed task from the same draft.
+For related changes, select **Review files together** first. This asks the model
+to propose complete files in a batch. It must read existing files first.
+Check that every intended file appears in the diff before approving.
+The option leaves ordinary Chat and read-only requests unchanged.
 
 新对话默认使用 **仅对话**。从工作区打开已保存文件进行讨论时，未手动选择
 模式的编辑框使用 **只读**。需要模型使用工作区工具或准备修改时，显式选择
@@ -247,8 +251,17 @@ from Tasks to follow the same run. Expand **Original record** for its saved
 result and verification. If a tool asks for approval, the activity links to the
 recorded request. The editable draft stays in place until Work admission succeeds.
 
-从对话或任务列表打开 **原始任务**，可查看同一次执行的最新动态和审批入口。
-需要查看完整结果和核验记录时，展开 **原始记录**。
+For a file change, check each diff in **View Work Activity**. **Approve file
+changes** records your decision. In **Tasks**, choose **Resume original task**.
+If asked to approve the resume itself, review that request and select resume
+again. Project tests have their own approval. Open **Test evidence** to see the
+recorded Run, input snapshot and artifact digest. A passing result covers that
+snapshot only.
+
+在 **任务 → 查看任务动态** 里逐个核对文件差异。**批准文件修改** 只记录审批决定。
+回到任务面板，选择 **恢复原任务**。如果恢复操作也需要审批，核对并批准后再点一次恢复。
+项目测试单独申请授权。在 **测试证据** 中可以查看原始运行编号、输入快照和制品摘要。
+测试通过只代表当时的快照。
 
 **Stop waiting** closes the browser request. To check what actually happened,
 use **Check original response**. Studio can reconnect to that request after a

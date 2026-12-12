@@ -582,7 +582,7 @@ export const submitWork = (data: {
 }) => api<{ work: { run_id: string }; supervisor: unknown }>("/api/v1/work", { credentials: "omit", method: "POST", body: JSON.stringify(data) });
 
 export const inspectWork = (runId: string) =>
-  api<{ work: Record<string, unknown> }>(`/api/v1/work/${encodeURIComponent(runId)}`);
+  api<{ work: Record<string, unknown> }>(`/api/v1/work/${encodeURIComponent(runId)}`, { credentials: "omit" });
 
 export const fetchArtifact = (artifactId: string) =>
   api<Record<string, unknown>>(`/api/v1/artifacts?${new URLSearchParams({ artifact_id: artifactId })}`);
@@ -703,10 +703,12 @@ export const fetchInspectorCheckpoints = (limit = 8, keepLatestPerTask = 20) =>
   );
 export const fetchRuns = (limit = 20) => api("/api/v1/runtime/runs?limit=" + limit);
 const RUN_EVENTS_PAGE_SIZE = 200;
-export const fetchRunEvents = (runId: string, afterSequence = 0, signal?: AbortSignal) =>
+// Chat and Work submit as the service. A separate approval cookie must not
+// change the owner of their replay, subscription or model input inspection.
+export const fetchRunEvents = (runId: string, afterSequence = 0, signal?: AbortSignal, credentials: RequestCredentials = "omit") =>
   api<{ run_id: string; events: Partial<RuntimeEventEnvelope>[]; next_after_sequence: number }>(
     `/api/v1/runtime/runs/${encodeURIComponent(runId)}/events?after_sequence=${afterSequence}&limit=${RUN_EVENTS_PAGE_SIZE}`,
-    { signal },
+    { signal, credentials },
   );
 
 // Developer Platform
@@ -978,6 +980,11 @@ export interface WorkspaceProposalFile {
 }
 
 export interface WorkspaceProposal {
+  source_work_id?: string;
+  plan_id?: string;
+  subject_id?: string;
+  cancellation_requested?: boolean;
+  detail_level?: "summary" | "full";
   file_count: number;
   total_size_bytes: number;
   proposal_id: string;
