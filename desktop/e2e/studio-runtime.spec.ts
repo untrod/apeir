@@ -2185,3 +2185,43 @@ test("Resize, panel switching and a keyboard save review preserve the original e
   await expect(editor).toHaveValue("print('hello')\n");
   expect(writes).toEqual([]);
 });
+
+test("External owner approval unlocks review without automatically writing the draft", async ({ page }) => {
+  const { directory, url } = runtimes[1];
+  await open(page, url);
+  const path = join(directory, "example.py");
+  const original = await readFile(path, "utf8");
+  const updated = original + "# user edit\n";
+  await page.getByRole("button", { name: "example.py", exact: true }).click();
+  const editor = page.getByLabel("Code editor", { exact: true });
+  await expect(editor).toHaveValue(original);
+  await editor.fill(updated);
+  await editor.press("Control+s");
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith("/workspace/write")) writes.push(request.postData()!);
+  });
+  await page.getByRole("button", { name: "Save atomically" }).click();
+  const approval = page.getByLabel("Workbench approval", { exact: true });
+  const requestId = await approval.locator("code").textContent();
+  expect(requestId).toBeTruthy();
+  const check = approval.getByRole("button", { name: "Check approval" });
+  await check.click();
+  await expect(page.getByText(/Still waiting for a human decision/)).toBeVisible();
+  const owner = spawn(globalThis.process.env.APEIR_TEST_PYTHON || "python",
+    ["-m", "nous_runtime.cli.main", "--no-intelligence", "approval", "approve", requestId!], {
+      cwd: directory, env: { ...globalThis.process.env, PYTHONPATH: resolve(".."), NOUS_WORKSPACE_ROOT: directory }, stdio: "ignore",
+    });
+  producers.push(owner);
+  expect(await new Promise<number | null>((resolve, reject) => { owner.once("exit", resolve); owner.once("error", reject); })).toBe(0);
+  await check.click();
+  await expect(approval).toBeHidden();
+  expect(await readFile(path, "utf8")).toBe(original);
+  expect(writes).toHaveLength(1);
+  await expect(editor).toHaveValue(updated);
+  await editor.press("Control+s");
+  await page.getByRole("button", { name: "Save atomically" }).click();
+  await expect.poll(() => readFile(path, "utf8")).toBe(updated);
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toBe(writes[0]);
+});

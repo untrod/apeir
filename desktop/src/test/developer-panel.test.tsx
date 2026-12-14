@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DeveloperWorkbench } from "../components/DeveloperWorkbench";
 import {
-  ApiError, approvalAction, fetchCapabilityAvailability, fetchDeveloperRuns,
+  ApiError, approvalAction, fetchApprovals, fetchCapabilityAvailability, fetchDeveloperRuns,
   fetchRunEvents, fetchWorkbenchFile, fetchWorkbenchFiles, previewWorkbenchWrite,
   runWorkbenchProfile, setConfig, writeWorkbenchFile, fetchTrace, fetchTraceTimeline,
   fetchWorkspaceProposals,
@@ -10,7 +10,7 @@ import {
 
 vi.mock("../lib/api", async importOriginal => ({
   ...await importOriginal<typeof import("../lib/api")>(),
-  approvalAction: vi.fn(), fetchCapabilityAvailability: vi.fn(), fetchDeveloperRuns: vi.fn(),
+  approvalAction: vi.fn(), fetchApprovals: vi.fn(), fetchCapabilityAvailability: vi.fn(), fetchDeveloperRuns: vi.fn(),
   fetchRunEvents: vi.fn(), fetchWorkbenchFile: vi.fn(), fetchWorkbenchFiles: vi.fn(),
   previewWorkbenchWrite: vi.fn(), runWorkbenchProfile: vi.fn(), writeWorkbenchFile: vi.fn(),
   fetchTrace: vi.fn(), fetchTraceTimeline: vi.fn(),
@@ -357,4 +357,22 @@ it("keeps the original request and lets a signed-out operator copy the draft", a
   expect(editor).toHaveValue("new");
   expect(screen.getByLabelText("Workbench approval")).toHaveTextContent("apr_write");
   expect(writeWorkbenchFile).toHaveBeenCalledTimes(1);
+});
+
+it("never treats missing approval records as authority or automatically resends an edit", async () => {
+  vi.mocked(writeWorkbenchFile).mockRejectedValueOnce(new ApiError("NOUS_APPROVAL_REQUIRED", "Approval required", { approval_request_id: "apr_pending" }));
+  vi.mocked(fetchApprovals).mockResolvedValueOnce({ approvals: [{}] })
+    .mockResolvedValueOnce({ approvals: [{ request_id: "apr_pending" }] }).mockResolvedValueOnce({ approvals: [] });
+  await edit(); await requestSave();
+  const check = await screen.findByRole("button", { name: "Check approval" });
+  fireEvent.click(check);
+  await screen.findByText("Could not verify pending requests.");
+  fireEvent.click(check);
+  await screen.findByText(/Still waiting for a human decision/);
+  fireEvent.click(check);
+  await screen.findByText(/no longer pending/);
+  expect(screen.getByLabelText("Code editor")).toHaveValue("new");
+  expect(screen.queryByRole("button", { name: "Save atomically" })).toBeNull();
+  expect(approvalAction).not.toHaveBeenCalled();
+  expect(writeWorkbenchFile).toHaveBeenCalledOnce();
 });

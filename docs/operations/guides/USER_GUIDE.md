@@ -54,10 +54,17 @@ approve the original request if prompted. The file stays unchanged until the
 write succeeds. Changing the path creates a copy at a new location. To update
 an existing file, open it first so Studio can check its version.
 
+If Studio has no trusted human session, the workspace owner can review the
+**Request ID** using the [local CLI](../../development/CLI_REFERENCE.md#execution)
+in the same workspace. Choose **Check approval** after the decision. This only
+refreshes the pending list. Verify the decision before reviewing and confirming
+the original edit again.
+
 打开项目文件或点“新建文件”，填写相对项目目录的路径。按 **Ctrl/Cmd+S** 或点
 **保存…** 核对差异，再点 **确认保存**。如需审批，核对原请求后再批准。
 改路径会另存一份。要修改已有文件，请先打开它。根目录的 `workspace.json`
-是只读配置，默认收在“工作区配置”里。
+是只读配置，默认收在“工作区配置”里。若在工作区所在电脑上通过命令行处理了
+审批，点“刷新审批状态”。刷新不会写入文件，也不代表审批通过。
 
 In Studio, **Discuss saved file** sends the saved path/version reference to the
 existing Chat panel. It does not read or send the file yet. Send or clear a Chat

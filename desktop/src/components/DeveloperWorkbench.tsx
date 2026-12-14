@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { btnPrimary, btnSecondary, colors, radius, space, typo } from "../design";
 import {
-  ApiError, approvalAction, captureRuntimeConnection, getConfig, fetchDeveloperRuns, fetchRunEvents,
+  ApiError, approvalAction, captureRuntimeConnection, fetchApprovals, getConfig, fetchDeveloperRuns, fetchRunEvents,
   type DeveloperRun,
   fetchCapabilityAvailability,
   fetchWorkbenchFile,
@@ -356,6 +356,31 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
     } finally { setBusy(false); }
   };
 
+  // A decision can also be made by the workspace owner outside this window.
+  // Leaving the pending list proves neither approval nor a successful write.
+  const checkPendingSave = async () => {
+    if (pending?.kind !== "save" || busy) return;
+    setBusy(true); setError("");
+    try {
+      assertConnection();
+      const { approvals } = await fetchApprovals();
+      assertConnection();
+      const valid = (row: unknown): row is { request_id: string } =>
+        !!row && typeof row === "object" && "request_id" in row && typeof row.request_id === "string" && !!row.request_id;
+      if (!Array.isArray(approvals) || !approvals.every(valid)) {
+        throw new Error(t("Could not verify pending requests.", "无法核实待审批请求。"));
+      }
+      if (approvals.some(row => row.request_id === pending.approvalId)) {
+        setError(t("Still waiting for a human decision. No changes written.", "仍在等待用户审批，文件尚未写入。"));
+        return;
+      }
+      setPending(null); setPreview(null);
+      setError(t("This request is no longer pending. Verify the decision and review the draft again before saving.",
+        "原请求已不在待审批列表中。请核实审批结果，再重新核对并保存草稿。"));
+    } catch (cause) { setError(errorMessage(cause, t("Could not check the original request.", "无法检查原请求。"))); }
+    finally { setBusy(false); }
+  };
+
   const decide = async (decision: "approve" | "deny") => {
     if (!pending || busy) return;
     const action = pending; setBusy(true); setError("");
@@ -465,11 +490,17 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
 
   const approval = pending && <section aria-label="Workbench approval" tabIndex={-1} className="editor-approval">
     <strong>{t("Explicit approval required", "需要独立审批")} · {pending.kind === "save" ? pending.path : `${pending.profile} ${pending.target}`}</strong>
-    <details><summary>{t("Request ID", "请求编号")}</summary>{pending.approvalId}</details>
+    <details><summary>{t("Request ID", "请求编号")}</summary><code>{pending.approvalId}</code>
+      {pending.kind === "save" && <p>{t("If reviewed outside Studio, check the request again before saving.",
+        "若已在其他地方处理审批，请刷新审批状态，再核对保存。")}</p>}
+    </details>
     <button disabled={busy} style={btnPrimary} onClick={() => void decide("approve")}>
       {t(`Approve once and ${pending.kind}`, pending.kind === "save" ? "批准一次并保存" : "批准一次并运行")}
     </button>
     <button disabled={busy} style={btnSecondary} onClick={() => void decide("deny")}>{t("Deny original request", "拒绝原始请求")}</button>
+    {pending.kind === "save" && <button disabled={busy} style={btnSecondary} onClick={() => void checkPendingSave()}>
+      {t("Check approval", "刷新审批状态")}
+    </button>}
   </section>;
 
   return <div className={`developer-panel ${embeddedConversation ? "" : "developer-focused"}`}>
