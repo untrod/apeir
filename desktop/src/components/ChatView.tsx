@@ -41,8 +41,9 @@ import { draftFingerprint, readOriginalRequest, rememberOriginalRequest, type Or
 
 
 function MessageBubble({
-  msg, onCardClick, onTraceClick, onContextClick, onActivityClick, onProposalClick, locale = "en",
+  msg, onModels, onCardClick, onTraceClick, onContextClick, onActivityClick, onProposalClick, locale = "en",
 }: {
+  onModels?: () => void;
   msg: { id: string; role: string; content: string; timestamp: string; traceId?: string; runId?: string; modelId?: string; providerId?: string; runtimeStatus?: string; proposalId?: string; cards?: RuntimeEventEnvelope[] };
   onCardClick: (event: RuntimeEventEnvelope) => void;
   onTraceClick: (traceId: string) => void;
@@ -58,6 +59,8 @@ function MessageBubble({
     return (
       <div style={{ textAlign: "center", padding: `${space.sm} 0`, fontSize: msg.runId ? typo.sm : typo.xs, color: msg.runId ? colors.textSecondary : colors.textTertiary, overflowWrap: "anywhere" }}>
         {msg.runtimeStatus === "failed" ? describeRuntimeFailure(msg.content, locale) : msg.content}
+        {onModels && /pricing is missing|model pricing is required|缺少模型费率|APEIR_MODEL_PRICING_FILE/i.test(msg.content) &&
+          <button style={btnSecondary} onClick={onModels}>{locale === "zh" ? "模型设置" : "Models"}</button>}
         {msg.runId && <div style={{ marginTop: space.sm }}>
           <code>{msg.runId}</code>{" "}
           <button onClick={() => onActivityClick(msg.runId!)} style={btnSecondary}>{locale === "zh" ? "执行记录" : "Execution activity"}</button>
@@ -661,7 +664,7 @@ function ChatSession({
           </div>
         ) : (
           allMessages.map((msg) => (
-            <MessageBubble key={msg.id} msg={msg} onCardClick={onCardClick} onTraceClick={onTraceClick} onContextClick={inspectContext} onActivityClick={inspectActivity} onProposalClick={recoverOriginal ? onProposalCreated : undefined} locale={locale} />
+            <MessageBubble key={msg.id} msg={msg} onModels={onOpenPanel ? () => onOpenPanel("models") : undefined} onCardClick={onCardClick} onTraceClick={onTraceClick} onContextClick={inspectContext} onActivityClick={inspectActivity} onProposalClick={recoverOriginal ? onProposalCreated : undefined} locale={locale} />
           ))
         )}
 

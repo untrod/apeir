@@ -118,15 +118,28 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
   const utilityTrigger = useRef<HTMLElement | null>(null);
   const picker = utility === "panels", library = utility === "layouts";
   const closeUtility = useCallback(() => { setUtility(null); window.requestAnimationFrame(() => { if (utilityTrigger.current?.isConnected) utilityTrigger.current.focus(); }); }, []);
-  const showUtility = useCallback((next: typeof utility) => {
+  const showUtility = useCallback((next: typeof utility, browseOnly = false) => {
     if (credentialBusy) return;
     if (!next) { closeUtility(); return; }
     utilityTrigger.current = window.document.activeElement as HTMLElement | null;
     if (menu.current) menu.current.open = false;
     setWindowMenu(null); if (next !== "commands") onSettingsChange(null);
     if (next === "layouts") setLibraryVisited(true);
+    if (next === "panels") { setQuery(""); setBrowse(browseOnly); }
     setUtility(next);
   }, [closeUtility, onSettingsChange, credentialBusy]);
+  const pickerView = useRef<HTMLElement>(null);
+  const [browse, setBrowse] = useState(false);
+  useEffect(() => {
+    if (!picker) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || pickerView.current?.contains(event.target) ||
+          event.target.closest('[aria-controls="studio-panel-picker"]')) return;
+      setUtility(null);
+    };
+    window.addEventListener("pointerdown", dismiss);
+    return () => window.removeEventListener("pointerdown", dismiss);
+  }, [picker]);
   const [windowMenu, setWindowMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const windowMenuElement = useRef<HTMLDivElement>(null);
   const windowMenuTrigger = useRef<HTMLButtonElement | null>(null);
@@ -216,8 +229,15 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
         automaticFocus.current = undefined; setCompact(undefined);
       }
     };
-    const observer = new ResizeObserver(fit); observer.observe(target); fit();
-    return () => observer.disconnect();
+    // FlexLayout changes its own geometry when entering compact mode.
+    // Never change the observed subtree synchronously during resize delivery.
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; fit(); });
+    });
+    observer.observe(target);
+    fit();
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
   }, [model, revision]);
   useEffect(() => { if (windowMenu) windowMenuElement.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [windowMenu]);
   useEffect(() => {
@@ -287,7 +307,8 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
     if (credentialBusy) return;
     setUtility(null); setWindowMenu(null); onSettingsChange(null); if (menu.current) menu.current.open = false;
     if (type === "credentials") { openSettings("credentials"); return; }
-    const compatible = type === "editor" ? ["editor", "files"] : [type];
+    const compatible = type === "editor" || type === "files" ? ["editor", "files"]
+      : type === "operations" || type === "inspector" ? ["operations", "inspector"] : [type];
     const active = activeStudioTab(model);
     const existing = compatible.includes(active?.getComponent() || "") ? active : tabs.find(node => node.getId() === lastFocused.current.get(type) && compatible.includes(node.getComponent() || "")) ?? tabs.find(node => compatible.includes(node.getComponent() || ""));
     if (existing) { focusStudioTab(model, existing.getId()); rememberView(existing); setRevision(value => value + 1); }
@@ -361,7 +382,7 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
       <div className="studio-toolbar-actions">
       {maximized && !compact && <button onClick={() => { model.doAction(Actions.maximizeToggle(maximized.getId())); setRevision(value => value + 1); }}><StudioIcon name="restore" />{t("Show all panels", "还原所有面板")}</button>}
       <button disabled={credentialBusy} aria-label={t("Search APEIR", "搜索 APEIR")} title={t("Search · Ctrl/⌘ K", "搜索 · Ctrl/⌘ K")} onClick={() => showUtility("commands")}><StudioIcon name="search" /><span className="studio-search-label">{t("Search", "搜索")}</span><kbd>Ctrl K</kbd></button>
-      <button disabled={credentialBusy} aria-label={t("Add panel", "添加面板")} onClick={() => showUtility(picker ? null : "panels")} aria-expanded={picker} title={t("Add panel · Ctrl/⌘ Shift P", "添加面板 · Ctrl/⌘ Shift P")}><StudioIcon name="add" /></button>
+      <button disabled={credentialBusy} aria-controls="studio-panel-picker" aria-label={t("Add panel", "添加面板")} onClick={() => showUtility(picker && !browse ? null : "panels")} aria-expanded={picker && !browse} title={t("Add panel · Ctrl/⌘ Shift P", "添加面板 · Ctrl/⌘ Shift P")}><StudioIcon name="add" /></button>
       {(selectedType === "dashboard" || editing) && <button className="studio-edit-toggle" aria-pressed={editing} onClick={() => setEditing(value => !value)} title={t("Ctrl/⌘ Alt L", "Ctrl/⌘ Alt L")}><StudioIcon name={editing ? "check" : "edit"} />{editing ? t("Done editing", "完成编辑") : t("Customize Overview", "自定义概览")}</button>}
       {editing && <button onClick={save}>{t("Save layout", "保存布局")}</button>}
       <details className="studio-menu" ref={menu} onToggle={event => { if (event.currentTarget.open) { setUtility(null); setWindowMenu(null); } }}>
@@ -384,11 +405,12 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
         try { if (file.size > MAX_LAYOUT_BYTES) throw new Error("Layout exceeds 96 KiB."); const text = await file.text(); replace(parseStudioLayout(text)); } catch (error) { setMessage(String(error)); }
       }} />
     </header>
-    {picker && <section className="studio-picker" aria-label="Panel library">
+    {picker && <section key={String(browse)} id="studio-panel-picker" ref={pickerView} className={`studio-picker ${browse ? "browse" : "add"}`} aria-label="Panel library">
+      <strong>{browse ? t("Switch panel", "切换面板") : t("Add panel", "添加面板")}</strong>
       <header><label>{t("Search panels", "搜索面板")}<input autoFocus value={query} onChange={event => setQuery(event.target.value)} /></label><button aria-label={t("Close panel library", "关闭面板库")} onClick={closeUtility}>×</button></header>
       {[...PANEL_GROUPS, { id: "external", en: "Installed extensions", zh: "已安装扩展", types: panels.filter(panel => panel.type.startsWith("ui:")).map(panel => panel.type) }].map(group => {
         const matches = panels.filter(panel => (group.types as readonly string[]).includes(panel.type) && `${panel.en} ${panel.zh} ${panel.type}`.toLowerCase().includes(query.toLowerCase()));
-        return matches.length > 0 && <details key={`${group.id}:${!!query}`} open={!!query || group.id === "develop"}><summary>{group[locale]} <small>{matches.length}</small></summary><div>{matches.map(panel => <button title={panel.owner} key={panel.type} onClick={() => open(panel.type)}>{panel[locale]}</button>)}</div></details>;
+        return matches.length > 0 && <details key={`${group.id}:${!!query}`} open={!!query || group.id === (browse ? section.id : "develop")} name={query ? undefined : "studio-panel-group"}><summary>{group[locale]} <small>{matches.length}</small></summary><div>{matches.map(panel => <button title={panel.owner} key={panel.type} onClick={() => browse ? reveal(panel.type) : open(panel.type)}>{panel[locale]}</button>)}</div></details>;
       })}
       {settingsQuery && <button onClick={() => openSettings(/credentials?|api keys|密钥|凭据/i.test(query) ? "credentials" : "general")}>{t("Settings", "设置")}</button>}
       {!settingsQuery && !panels.some(panel => panel.type !== "credentials" && `${panel.en} ${panel.zh} ${panel.type}`.toLowerCase().includes(query.toLowerCase())) && <p role="status">{t("No matching panels", "没有匹配的面板")}</p>}
@@ -398,7 +420,7 @@ function StudioWorkspace({ epoch, remember, onProtectionChange, onExit, settings
     <div className="studio-workbench">
       <nav className="studio-activity-rail" aria-label={t("Studio panels", "工作台面板")}>
         {PANEL_GROUPS.map(group => { const remembered = lastSection.current.get(group.id); return <button disabled={credentialBusy} key={group.id} aria-label={group[locale]} title={group[locale]} aria-pressed={section.id === group.id} onClick={() => reveal(remembered && tabs.some(node => node.getComponent() === remembered) ? remembered : group.primary)}><StudioIcon name={group.icon} /><span>{group[locale]}</span></button>; })}
-        <button disabled={credentialBusy} aria-label={t("All panels", "所有面板")} title={t("All panels", "所有面板")} onClick={() => showUtility(picker ? null : "panels")}><StudioIcon name="more" /><span>{t("More", "更多")}</span></button>
+        <button disabled={credentialBusy} aria-label={t("All panels", "所有面板")} title={t("All panels", "所有面板")} aria-controls="studio-panel-picker" aria-expanded={picker && browse} onClick={() => showUtility(picker && browse ? null : "panels", true)}><StudioIcon name="more" /><span>{t("Panels", "面板")}</span></button>
         <button disabled={credentialBusy} className="studio-settings-entry" aria-label={t("Settings", "设置")} aria-description={settingsDirty ? t("Unsaved settings are retained", "未保存的设置仍保留") : undefined} title={t("Settings · Ctrl/⌘ ,", "设置 · Ctrl/⌘ ,")} onClick={() => openSettings()}><StudioIcon name="settings" /><span>{t("Settings", "设置")}{settingsDirty ? " •" : ""}</span></button>
       </nav>
       <div className="studio-content"><div className="studio-work-area" hidden={settings}>

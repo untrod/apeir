@@ -307,6 +307,8 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
       <button disabled={busy || !!draft || !modelsReady || !models.some(model => model.model_id === modelId)} onClick={test} style={btnSecondary}>{t("Run inference test", "运行推理测试")}</button>
       <small>{t("An explicit model request; Provider charges may apply.", "将提交实际模型请求，服务商可能收费。")}</small>
     </div>
+    {modelsReady && !draft && models.some(model => model.model_id === modelId) &&
+      <PricingSetup key={modelId} modelId={modelId} locale={locale} />}
     {result && <section aria-label={t("Model test result", "模型测试结果")}>
       <strong>{result.healthy ? t("Inference completed", "推理已完成") : t("Inference failed / blocked", "推理失败或受阻")}</strong>
       <p>{t("Tested model", "已测试模型")}: <code>{result.model_id}</code> · {t("Latency", "耗时")}: {measured(result.latency_ms)} ms</p>
@@ -317,4 +319,31 @@ export function ProviderSettings({ locale = "en", models, modelsReady = true, on
     </section>}
     </div>
   </section>;
+}
+
+function PricingSetup({ modelId, locale }: { modelId: string; locale: string }) {
+  const t = (en: string, zh: string) => locale === "zh" ? zh : en;
+  const [rates, setRates] = useState(["", "", "", ""]);
+  const valid = rates.every((value, index) => (index >= 2 && !value) ||
+    (/^\d+(\.\d+)?$/.test(value) && Number.isFinite(Number(value))));
+  return <details>
+    <summary>{t("Pricing setup", "费率配置")}</summary>
+    <p>{t("Enter verified USD rates per million tokens for", "请按服务商公布的美元价格填写，每百万 Token 计价")} <code>{modelId}</code></p>
+    {/(^|\/)deepseek-(reasoner|chat)$/.test(modelId) && <p role="alert">
+      {t("Legacy model ID. Check the current model ID and rates with your provider first.", "这是旧模型标识。请先向服务商核对当前模型名称和价格。")}
+    </p>}
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      {[t("Input", "输入"), t("Output", "输出"), t("Cached input (if billed)", "缓存读取（如计费）"), t("Cache creation (if billed)", "缓存写入（如计费）")].map((label, index) =>
+        <label key={index}>{label} <input inputMode="decimal" style={{ width: 90 }} value={rates[index]}
+          onChange={event => setRates(rates.map((value, i) => i === index ? event.target.value : value))} /></label>)}
+    </div>
+    {!valid && rates.some(Boolean) && <p role="status">{t("Use non-negative decimal rates for both input and output.", "输入和输出费率均需填写，请使用非负数。")}</p>}
+    {valid && <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify({
+      models: { [modelId]: { input_per_million_usd: Number(rates[0]), output_per_million_usd: Number(rates[1]),
+        ...(rates[2] ? { cached_input_per_million_usd: Number(rates[2]) } : {}),
+        ...(rates[3] ? { cache_creation_input_per_million_usd: Number(rates[3]) } : {}) } },
+    }, null, 2)}</pre>}
+    <p>{t("This only generates JSON. Save it as UTF-8 or merge the entry into the existing models object. Set APEIR_MODEL_PRICING_FILE to its absolute path on the Runtime host and restart. Check the original request before retrying.",
+      "这里只生成配置。将 JSON 保存为 UTF-8 文件。已有配置时仅合并 models 中的对应条目。在运行服务的电脑上将环境变量 APEIR_MODEL_PRICING_FILE 指向该文件的绝对路径，重启应用。重试前先核对原请求。")}</p>
+  </details>;
 }

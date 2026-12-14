@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DeveloperWorkbench } from "../components/DeveloperWorkbench";
 import {
-  ApiError, approvalAction, fetchCapabilityAvailability, fetchDeveloperRuns,
+  ApiError, approvalAction, fetchApprovals, fetchCapabilityAvailability, fetchDeveloperRuns,
   fetchRunEvents, fetchWorkbenchFile, fetchWorkbenchFiles, previewWorkbenchWrite,
   runWorkbenchProfile, setConfig, writeWorkbenchFile, fetchTrace, fetchTraceTimeline,
   fetchWorkspaceProposals,
@@ -10,7 +10,7 @@ import {
 
 vi.mock("../lib/api", async importOriginal => ({
   ...await importOriginal<typeof import("../lib/api")>(),
-  approvalAction: vi.fn(), fetchCapabilityAvailability: vi.fn(), fetchDeveloperRuns: vi.fn(),
+  approvalAction: vi.fn(), fetchApprovals: vi.fn(), fetchCapabilityAvailability: vi.fn(), fetchDeveloperRuns: vi.fn(),
   fetchRunEvents: vi.fn(), fetchWorkbenchFile: vi.fn(), fetchWorkbenchFiles: vi.fn(),
   previewWorkbenchWrite: vi.fn(), runWorkbenchProfile: vi.fn(), writeWorkbenchFile: vi.fn(),
   fetchTrace: vi.fn(), fetchTraceTimeline: vi.fn(),
@@ -47,7 +47,7 @@ async function edit() {
   fireEvent.change(screen.getByRole("textbox", { name: "Code editor" }), { target: { value: "new" } });
 }
 async function requestSave() {
-  fireEvent.click(screen.getByRole("button", { name: "Preview diff" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save…" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Save atomically" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Save atomically" }));
 }
@@ -55,12 +55,12 @@ async function requestSave() {
 describe("existing workspace developer panel", () => {
   it("keeps independent drafts, digests and previews while navigating file tabs", async () => {
     await edit();
-    fireEvent.click(screen.getByRole("button", { name: "Preview diff" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save…" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Save atomically" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "b.py" }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Workspace file path" })).toHaveValue("b.py"));
     expect(screen.getByRole("textbox", { name: "Code editor" })).toHaveValue("old");
-    expect(screen.getByRole("button", { name: "Save atomically" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save atomically" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run in sandbox" })).toBeDisabled();
     fireEvent.click(screen.getByRole("tab", { name: "a.py" }));
     expect(screen.getByRole("textbox", { name: "Code editor" })).toHaveValue("new");
@@ -202,11 +202,11 @@ describe("existing workspace developer panel", () => {
   it("requires preview and resumes exactly the original write after human approval", async () => {
     vi.mocked(writeWorkbenchFile).mockRejectedValueOnce(new ApiError("NOUS_APPROVAL_REQUIRED", "Approval required", { approval_request_id: "apr_write" }));
     await edit();
-    expect(screen.getByRole("button", { name: "Save atomically" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save atomically" })).not.toBeInTheDocument();
     await requestSave();
     fireEvent.click(await screen.findByRole("button", { name: "Approve once and save" }));
     await waitFor(() => expect(writeWorkbenchFile).toHaveBeenCalledTimes(2));
-    expect(approvalAction).toHaveBeenCalledWith("apr_write", "approve");
+    expect(approvalAction).toHaveBeenCalledWith("apr_write", "approve", expect.any(Function));
     expect(vi.mocked(writeWorkbenchFile).mock.calls[1]).toEqual(vi.mocked(writeWorkbenchFile).mock.calls[0]);
     expect(vi.mocked(writeWorkbenchFile).mock.calls[0]).toEqual(["a.py", "new", before]);
     await waitFor(() => expect(screen.queryByLabelText("Workbench approval")).not.toBeInTheDocument());
@@ -217,8 +217,10 @@ describe("existing workspace developer panel", () => {
     vi.mocked(writeWorkbenchFile).mockRejectedValueOnce(new ApiError("NOUS_APPROVAL_REQUIRED", "Approval required", { approval_request_id: "apr_write" }));
     await edit(); await requestSave();
     fireEvent.click(await screen.findByRole("button", { name: "Deny original request" }));
-    await waitFor(() => expect(approvalAction).toHaveBeenCalledWith("apr_write", "deny"));
+    await waitFor(() => expect(approvalAction).toHaveBeenCalledWith("apr_write", "deny", expect.any(Function)));
     expect(writeWorkbenchFile).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Save atomically" })).toBeNull();
+    expect(screen.getByLabelText("Code editor")).toHaveValue("new");
     vi.mocked(writeWorkbenchFile).mockRejectedValueOnce(new Error("Response lost"));
     await requestSave();
     expect(await screen.findByText(/Reload original state before repeating/)).toBeInTheDocument();
@@ -323,4 +325,54 @@ it("an unmounted Workbench cannot resume a command after an approval response", 
   await waitFor(() => expect(approvalAction).toHaveBeenCalledOnce());
   view.unmount(); finish({}); await new Promise(resolve => setTimeout(resolve, 0));
   expect(runWorkbenchProfile).toHaveBeenCalledTimes(1);
+});
+
+it("keeps Ctrl+S in review, invalidates edits and creates a renamed copy without the source digest", async () => {
+  await edit();
+  const editor = screen.getByLabelText("Code editor");
+  fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+  await screen.findByRole("button", { name: "Save atomically" });
+  expect(previewWorkbenchWrite).toHaveBeenCalledWith("a.py", "new", before);
+  fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+  expect(writeWorkbenchFile).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Workspace file path"), { target: { value: "copy.py" } });
+  expect(screen.queryByRole("button", { name: "Save atomically" })).toBeNull();
+  fireEvent.keyDown(editor, { key: "s", metaKey: true });
+  expect(previewWorkbenchWrite).toHaveBeenLastCalledWith("copy.py", "new", "");
+  fireEvent.click(await screen.findByRole("button", { name: "Back to editor" }));
+  expect(editor).toHaveFocus();
+  expect(writeWorkbenchFile).not.toHaveBeenCalled();
+});
+
+it("keeps the original request and lets a signed-out operator copy the draft", async () => {
+  vi.mocked(writeWorkbenchFile).mockRejectedValueOnce(new ApiError("NOUS_APPROVAL_REQUIRED", "Approval required", { approval_request_id: "apr_write" }));
+  vi.mocked(approvalAction).mockRejectedValueOnce(new ApiError("NOUS_UNAUTHENTICATED", "Session required"));
+  await edit();
+  await requestSave();
+  fireEvent.click(await screen.findByRole("button", { name: "Approve once and save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("authorized human session");
+  const editor = screen.getByLabelText("Code editor");
+  expect(editor).toBeEnabled();
+  expect(editor).toHaveAttribute("readonly");
+  expect(editor).toHaveValue("new");
+  expect(screen.getByLabelText("Workbench approval")).toHaveTextContent("apr_write");
+  expect(writeWorkbenchFile).toHaveBeenCalledTimes(1);
+});
+
+it("never treats missing approval records as authority or automatically resends an edit", async () => {
+  vi.mocked(writeWorkbenchFile).mockRejectedValueOnce(new ApiError("NOUS_APPROVAL_REQUIRED", "Approval required", { approval_request_id: "apr_pending" }));
+  vi.mocked(fetchApprovals).mockResolvedValueOnce({ approvals: [{}] })
+    .mockResolvedValueOnce({ approvals: [{ request_id: "apr_pending" }] }).mockResolvedValueOnce({ approvals: [] });
+  await edit(); await requestSave();
+  const check = await screen.findByRole("button", { name: "Check approval" });
+  fireEvent.click(check);
+  await screen.findByText("Could not verify pending requests.");
+  fireEvent.click(check);
+  await screen.findByText(/Still waiting for a human decision/);
+  fireEvent.click(check);
+  await screen.findByText(/no longer pending/);
+  expect(screen.getByLabelText("Code editor")).toHaveValue("new");
+  expect(screen.queryByRole("button", { name: "Save atomically" })).toBeNull();
+  expect(approvalAction).not.toHaveBeenCalled();
+  expect(writeWorkbenchFile).toHaveBeenCalledOnce();
 });

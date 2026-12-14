@@ -235,3 +235,21 @@ describe("Studio Provider configuration", () => {
     expect(governedStudioMutation).not.toHaveBeenCalled();
   });
 });
+
+it("generates only a reviewed pricing entry and never calls the model", async () => {
+  open();
+  await screen.findByRole("button", { name: "Edit example" });
+  fireEvent.change(screen.getByLabelText("Model to test"), { target: { value: "example/original" } });
+  fireEvent.click(screen.getByText("Pricing setup"));
+  fireEvent.change(screen.getByLabelText("Input"), { target: { value: "1.75" } });
+  const output = screen.getByLabelText("Output");
+  fireEvent.change(output, { target: { value: "-1" } });
+  expect(screen.queryByText(/input_per_million_usd/)).toBeNull();
+  fireEvent.change(output, { target: { value: "2" } });
+  const entry = screen.getByText(/input_per_million_usd/);
+  expect(JSON.parse(entry.textContent!)).toEqual({ models: { "example/original": {
+    input_per_million_usd: 1.75, output_per_million_usd: 2,
+  } } });
+  expect(governedStudioMutation).not.toHaveBeenCalled();
+  expect(testModel).not.toHaveBeenCalled();
+});

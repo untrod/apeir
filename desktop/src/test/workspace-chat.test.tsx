@@ -189,6 +189,16 @@ describe("workspace collaboration through the existing Chat Runtime", () => {
     expect(runPrompt).toHaveBeenCalledTimes(1);
   });
 
+  it("links a pricing refusal to model setup without resending the prompt", async () => {
+    vi.mocked(runPrompt).mockResolvedValue({ conversation_id: "", status: "failed", message: "known model pricing is required for the enforced monetary budget" });
+    const openPanel = vi.fn();
+    render(<ChatView readOnly locale="zh" onOpenPanel={openPanel} onCardClick={vi.fn()} onTraceClick={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send read-only request" }));
+    fireEvent.click(await screen.findByRole("button", { name: "模型设置" }));
+    expect(openPanel).toHaveBeenCalledWith("models");
+    expect(runPrompt).toHaveBeenCalledOnce();
+  });
+
   it("opens actual Run context separately from its Trace identity", async () => {
     vi.mocked(runPrompt).mockResolvedValue({ conversation_id: "", status: "completed", message: "Read result", trace_id: "trace-original", run_id: "run-original" });
     vi.mocked(fetchRunEvents).mockResolvedValue({ run_id: "run-original", events: [], next_after_sequence: 0 });

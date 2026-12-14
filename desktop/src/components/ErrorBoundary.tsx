@@ -85,6 +85,12 @@ export function registerGlobalErrorHandlers(
     error?: Error,
   ): boolean => {
     const msg = typeof message === "string" ? message : "Unknown error";
+    // WebView2 reports deferred layout delivery as a window error. Keep
+    // diagnostics visible to the browser, without unmounting unsaved editors.
+    if (error == null && (msg === "ResizeObserver loop completed with undelivered notifications." ||
+        msg === "ResizeObserver loop limit exceeded")) {
+      return prevOnError?.call(window, message, source, lineno, colno, error) === true;
+    }
     onFatalError({
       errorTitle: "Unhandled Error",
       errorSummary: msg,
