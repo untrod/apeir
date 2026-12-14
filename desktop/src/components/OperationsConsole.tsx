@@ -1,7 +1,7 @@
 /** Real runtime operations; every mutation returns to the existing Governance gate. */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, captureRuntimeConnection, getConfig, getRuntimeConfigVersion, humanMutation, setConfig, subscribeRuntimeConfig } from "../lib/api";
-import { DeveloperWorkbench } from "./DeveloperWorkbench";
+import { DeveloperWorkbench, type WorkbenchDraft } from "./DeveloperWorkbench";
 import { AutomationInspector } from "./AutomationInspector";
 import { DeveloperPlatform } from "./DeveloperPlatform";
 import { EnvironmentInspector } from "./EnvironmentInspector";
@@ -86,8 +86,15 @@ function WorkEvidence({ work }: { work: Row }) {
   return <section className="operations-work-chain" aria-label="Work execution chain"><h2>Work execution chain</h2><p>Values from the selected backend record. Receipt and observation are separate evidence; missing values remain UNKNOWN.</p><dl>{fields.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl></section>;
 }
 
-export function OperationsConsole({ onOpenStudio }: { onOpenStudio?: () => void } = {}) {
-  const [layout, setLayout] = useState(loadLayout);
+export function OperationsConsole({ onOpenStudio, studioLocale, onDraftChange, onDraftSnapshot }: {
+  onOpenStudio?: () => void;
+  studioLocale?: Layout["locale"];
+  onDraftChange?: (dirty: boolean) => void;
+  onDraftSnapshot?: (drafts: WorkbenchDraft[]) => void;
+} = {}) {
+  const root = useRef<HTMLElement>(null);
+  const [savedLayout, setLayout] = useState(loadLayout);
+  const layout = useMemo(() => studioLocale ? { ...savedLayout, locale: studioLocale } : savedLayout, [savedLayout, studioLocale]);
   const { resolved, toggle } = useTheme();
   const t = (value: string) => layout.locale === "zh" ? translations[value] ?? value : value;
   const [snapshot, setSnapshot] = useState<OperationsSnapshot | null>(null);
@@ -96,6 +103,7 @@ export function OperationsConsole({ onOpenStudio }: { onOpenStudio?: () => void 
   const [connectionEpoch, setConnectionEpoch] = useState(getRuntimeConfigVersion);
   const [automationsOpened, setAutomationsOpened] = useState(layout.tabs.includes("automations"));
   const [workspaceDraft, setWorkspaceDraft] = useState(false);
+  useEffect(() => { onDraftChange?.(workspaceDraft); }, [onDraftChange, workspaceDraft]);
   const [query, setQuery] = useState("");
   const [human, setHuman] = useState<Human | null>(null);
   const liveHuman = useRef<Human | null>(null);
@@ -116,7 +124,7 @@ export function OperationsConsole({ onOpenStudio }: { onOpenStudio?: () => void 
   const refreshSequence = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const selectedId = useRef<string | null>(null);
-  useEffect(() => { try { localStorage.setItem(layoutKey, JSON.stringify(layout)); } catch { /* Storage restrictions do not block observation. */ } }, [layout]);
+  useEffect(() => { try { localStorage.setItem(layoutKey, JSON.stringify(savedLayout)); } catch { /* Storage restrictions do not block observation. */ } }, [savedLayout]);
   function selectCollection(key: View) {
     if (key === "workspace") setWorkspaceOpened(true);
     if (key === "automations") setAutomationsOpened(true);
@@ -125,13 +133,14 @@ export function OperationsConsole({ onOpenStudio }: { onOpenStudio?: () => void 
   }
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      if (studioLocale && (!(event.target instanceof Node) || !root.current?.contains(event.target))) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); searchRef.current?.focus(); }
       if (event.key === "Escape") { setDetails(null); selectedId.current = null; }
       if ((event.ctrlKey || event.metaKey) && event.key === "`") { event.preventDefault(); setLayout(current => ({ ...current, activityOpen: !current.activityOpen })); }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, []);
+  }, [studioLocale]);
   const reload = useCallback(async () => {
     const request = ++refreshSequence.current;
     const connection = captureRuntimeConnection();
@@ -245,11 +254,19 @@ export function OperationsConsole({ onOpenStudio }: { onOpenStudio?: () => void 
   const enabled = !!human && human.expires_at * 1000 > Date.now() && !busy;
   const simulatedDevices = new Set((snapshot?.devices ?? []).filter(row => record(row.metadata).simulation === true && typeof row.device_id === "string" && row.device_id.length > 0).map(row => String(row.device_id)));
   const rows = (collection === "environments" || collection === "workspace" || collection === "usage" || collection === "automations") ? [] : snapshot?.[collection]?.filter(row => !query.trim() || JSON.stringify(row).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
-  return <main className="operations-console" aria-label="Operations console" lang={layout.locale === "zh" ? "zh-CN" : "en"}>
-    <header className="operations-header"><div><p className="operations-eyebrow">APEIR / OPERATIONS</p><h1>{t("Execution & reality")}</h1><p>{t("Observe state, inspect evidence, govern the next action.")}</p>{onOpenStudio && <button onClick={onOpenStudio}>APEIR Studio · {layout.locale === "zh" ? "打开工作台" : "Open workspace"}</button>}</div>
-      <div className="operations-controls"><button onClick={() => void reload()} disabled={busy}>{t("Refresh")}</button><button onClick={() => void signIn()} disabled={busy}>{t(human ? "Renew human session" : "Sign in as human")}</button>{human && <button onClick={() => void signOut()}>{t("Sign out")}</button>}<button onClick={toggle} aria-label="Toggle theme">{resolved === "dark" ? "☀" : "☾"}</button><button onClick={() => setLayout(current => ({ ...current, locale: current.locale === "en" ? "zh" : "en" }))} aria-label="Change language">{layout.locale === "en" ? "中文" : "English"}</button></div>
+  return <main ref={root} className={studioLocale ? "operations-console embedded-operations" : "operations-console"} aria-label="Operations console" lang={layout.locale === "zh" ? "zh-CN" : "en"}>
+    <header className="operations-header">{!studioLocale && <div><p className="operations-eyebrow">APEIR / OPERATIONS</p><h1>{t("Execution & reality")}</h1><p>{t("Observe state, inspect evidence, govern the next action.")}</p>{onOpenStudio && <button onClick={onOpenStudio}>APEIR Studio · {layout.locale === "zh" ? "打开工作台" : "Open workspace"}</button>}</div>}
+      <div className="operations-controls">
+        {studioLocale && <select aria-label={t("Workspace resources")} value={collection}
+          onChange={event => selectCollection(event.target.value as View)}>
+          {collections.map(key => <option key={key} value={key}>
+            {studioLocale === "zh" ? t(key) : label(key)}
+            {key === "environments" || key === "workspace" || key === "usage" || key === "automations" ? "" : ` · ${snapshot?.[key]?.length ?? "—"}`}
+          </option>)}
+        </select>}
+        <button onClick={() => void reload()} disabled={busy}>{t("Refresh")}</button><button onClick={() => void signIn()} disabled={busy}>{t(human ? "Renew human session" : "Sign in as human")}</button>{human && <button onClick={() => void signOut()}>{t("Sign out")}</button>}{!studioLocale && <><button onClick={toggle} aria-label="Toggle theme">{resolved === "dark" ? "☀" : "☾"}</button><button onClick={() => setLayout(current => ({ ...current, locale: current.locale === "en" ? "zh" : "en" }))} aria-label="Change language">{layout.locale === "en" ? "中文" : "English"}</button></>}</div>
     </header>
-    <details className="operations-demo"><summary>Run the verified simulated demo</summary><p>Start with the source Quick Start. Run these CLI commands in an empty dedicated workspace; results and evidence come from the existing Runtime. Approval here is an explicit local OS-user action.</p><pre>apeir demo --workspace ./demo-match --phase prepare --json{"\n"}apeir demo --workspace ./demo-match --phase resume --approve-once --json</pre><p>SIMULATED · Runtime-service · Kernel not traversed. No physical or remote-human qualification.</p><a href="https://github.com/untrod/apeir/blob/main/examples/hello_runtime/README.md" target="_blank" rel="noreferrer">Failure scenarios and evidence guide</a></details>
+    <details className="operations-demo"><summary>{layout.locale === "zh" ? "模拟演示" : "Run the verified simulated demo"}</summary><p>Start with the source Quick Start. Run these CLI commands in an empty dedicated workspace; results and evidence come from the existing Runtime. Approval here is an explicit local OS-user action.</p><pre>apeir demo --workspace ./demo-match --phase prepare --json{"\n"}apeir demo --workspace ./demo-match --phase resume --approve-once --json</pre><p>SIMULATED · Runtime-service · Kernel not traversed. No physical or remote-human qualification.</p><a href="https://github.com/untrod/apeir/blob/main/examples/hello_runtime/README.md" target="_blank" rel="noreferrer">Failure scenarios and evidence guide</a></details>
     <details><summary>{t("Controller connection")}</summary><form onSubmit={event => {
       event.preventDefault();
       try {
@@ -267,20 +284,20 @@ export function OperationsConsole({ onOpenStudio }: { onOpenStudio?: () => void 
       <p>{t("Use a Runtime session, never a Provider API key. Blank keeps the session only for the same address.")}</p>
       <button>{t("Connect")}</button>
     </form></details>
-    <section aria-label="Secure Node onboarding" className="operations-demo"><button disabled={!snapshot || busy} onClick={() => { setNodeForm(current => !current); setControllerConfirmed(false); }}>{t("Add Node")}</button>{nodeForm && <form onSubmit={event => { event.preventDefault(); if (snapshot?.controller_public_key && controllerConfirmed) void action("pairings", "create", snapshot.controller_public_key, { relay_url: relayAddress }); }}><p>Pairing establishes identity trust only. Work execution still requires Governance. Verify this Controller key through a trusted channel before inviting a Node.</p><label>Controller public key <output>{snapshot?.controller_public_key || "UNKNOWN"}</output></label><label>Relay URL <input aria-label="Relay URL" placeholder="wss://controller.example:9771" value={relayAddress} onChange={event => setRelayAddress(event.target.value)} required /></label><label><input type="checkbox" checked={controllerConfirmed} onChange={event => setControllerConfirmed(event.target.checked)} />{t("Confirm Controller identity")}</label><button disabled={!enabled || !controllerConfirmed || !snapshot?.controller_public_key}>{t("Create one-time invitation")}</button><p>Remote connections require verified WSS/TLS. No default route or DNS changes.</p></form>}{invitation && <div aria-label="One-time Node invitation"><p>Enter this code on your Node. It is not saved in browser storage or an execution credential.</p><strong>{Number(invitation.expires_at) * 1000 > Date.now() ? String(invitation.pairing_code) : "EXPIRED"}</strong><p>Request: {String(invitation.request_id)} · Expires: {new Date(Number(invitation.expires_at) * 1000).toISOString()}</p><pre>{JSON.stringify(["apeir-node", "pair", "--request-id", invitation.request_id, "--relay-url", invitation.relay_url, "--server-public-key", invitation.controller_public_key])}</pre><p>Run the shown arguments in the Node terminal; the code is prompted privately. Inspect its exact public key in the pairings view before approving. After approval or response loss, query the same request with --status.</p><button onClick={() => { setInvitation(null); setNodeForm(false); setControllerConfirmed(false); selectCollection("pairings"); }}>Hide code and inspect pairing</button></div>}</section>
+    {(!studioLocale || collection === "nodes" || collection === "pairings" || nodeForm) && <section aria-label="Secure Node onboarding" className="operations-demo"><button disabled={!snapshot || busy} onClick={() => { setNodeForm(current => !current); setControllerConfirmed(false); }}>{t("Add Node")}</button>{nodeForm && <form onSubmit={event => { event.preventDefault(); if (snapshot?.controller_public_key && controllerConfirmed) void action("pairings", "create", snapshot.controller_public_key, { relay_url: relayAddress }); }}><p>Pairing establishes identity trust only. Work execution still requires Governance. Verify this Controller key through a trusted channel before inviting a Node.</p><label>Controller public key <output>{snapshot?.controller_public_key || "UNKNOWN"}</output></label><label>Relay URL <input aria-label="Relay URL" placeholder="wss://controller.example:9771" value={relayAddress} onChange={event => setRelayAddress(event.target.value)} required /></label><label><input type="checkbox" checked={controllerConfirmed} onChange={event => setControllerConfirmed(event.target.checked)} />{t("Confirm Controller identity")}</label><button disabled={!enabled || !controllerConfirmed || !snapshot?.controller_public_key}>{t("Create one-time invitation")}</button><p>Remote connections require verified WSS/TLS. No default route or DNS changes.</p></form>}{invitation && <div aria-label="One-time Node invitation"><p>Enter this code on your Node. It is not saved in browser storage or an execution credential.</p><strong>{Number(invitation.expires_at) * 1000 > Date.now() ? String(invitation.pairing_code) : "EXPIRED"}</strong><p>Request: {String(invitation.request_id)} · Expires: {new Date(Number(invitation.expires_at) * 1000).toISOString()}</p><pre>{JSON.stringify(["apeir-node", "pair", "--request-id", invitation.request_id, "--relay-url", invitation.relay_url, "--server-public-key", invitation.controller_public_key])}</pre><p>Run the shown arguments in the Node terminal; the code is prompted privately. Inspect its exact public key in the pairings view before approving. After approval or response loss, query the same request with --status.</p><button onClick={() => { setInvitation(null); setNodeForm(false); setControllerConfirmed(false); selectCollection("pairings"); }}>Hide code and inspect pairing</button></div>}</section>}
     {error && <p role="alert" className="operations-error">{error}</p>}
     <section className="operations-health" aria-label="System health"><div><span className={`operations-badge ${!snapshot || snapshot.health.degraded ? "uncertain" : "healthy"}`}>{!snapshot ? "UNKNOWN" : snapshot.health.degraded ? "DEGRADED" : "HEALTHY"}</span><p>{human ? `Human: ${human.subject_id}` : t("Observe mode · human authentication required for actions")}</p></div>
       <div><strong>{snapshot?.works.length ?? "—"}</strong><span>{t("Work")}</span></div><div><strong>{snapshot?.nodes.length ?? "—"}</strong><span>{t("Nodes")}</span></div><div><strong>{snapshot?.devices.length ?? "—"}</strong><span>{t("Devices")}</span></div><div><strong>{snapshot?.approvals.filter(row => row.status === "PENDING").length ?? "—"}</strong><span>{t("Pending approvals")}</span></div>
     </section>
     <div className="operations-workbench">
-    <nav className="operations-resources" aria-label="Runtime collections"><h2>{t("Workspace resources")}</h2>{collections.map(key => <button key={key} aria-pressed={collection === key} aria-label={layout.locale === "zh" ? t(key) : label(key)} onClick={() => selectCollection(key)}><span>{layout.locale === "zh" ? t(key) : label(key)}</span><small>{(key === "environments" || key === "workspace" || key === "usage" || key === "automations") ? "↗" : snapshot?.[key]?.length ?? "—"}</small></button>)}</nav>
+    {!studioLocale && <nav className="operations-resources" aria-label="Runtime collections"><h2>{t("Workspace resources")}</h2>{collections.map(key => <button key={key} aria-pressed={collection === key} aria-label={layout.locale === "zh" ? t(key) : label(key)} onClick={() => selectCollection(key)}><span>{layout.locale === "zh" ? t(key) : label(key)}</span><small>{(key === "environments" || key === "workspace" || key === "usage" || key === "automations") ? "↗" : snapshot?.[key]?.length ?? "—"}</small></button>)}</nav>}
     <div className="operations-center">
-    <div className="operations-tabs" role="tablist" aria-label="Open views">{layout.tabs.map(key => <div key={key}><button role="tab" tabIndex={collection === key ? 0 : -1} aria-selected={collection === key} aria-controls="operations-records" onClick={() => selectCollection(key)} onKeyDown={event => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) { event.preventDefault(); const index = event.key === "Home" ? 0 : event.key === "End" ? layout.tabs.length - 1 : (layout.tabs.indexOf(key) + (event.key === "ArrowRight" ? 1 : layout.tabs.length - 1)) % layout.tabs.length; selectCollection(layout.tabs[index]); (event.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[index])?.focus(); } }}>{layout.locale === "zh" ? t(key) : label(key)}</button>{layout.tabs.length > 1 && <button aria-label={`Close ${label(key)} view`} disabled={key === "workspace" && workspaceDraft} onClick={() => { if (key === "workspace") setWorkspaceOpened(false); const tabs = layout.tabs.filter(item => item !== key); setLayout(current => ({ ...current, tabs, active: current.active === key ? tabs[0] : current.active })); if (collection === key) { setDetails(null); setSkillContent(null); selectedId.current = null; setQuery(""); } }}>×</button>}</div>)}</div>
+    {!studioLocale && <div className="operations-tabs" role="tablist" aria-label="Open views">{layout.tabs.map(key => <div key={key}><button role="tab" tabIndex={collection === key ? 0 : -1} aria-selected={collection === key} aria-controls="operations-records" onClick={() => selectCollection(key)} onKeyDown={event => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) { event.preventDefault(); const index = event.key === "Home" ? 0 : event.key === "End" ? layout.tabs.length - 1 : (layout.tabs.indexOf(key) + (event.key === "ArrowRight" ? 1 : layout.tabs.length - 1)) % layout.tabs.length; selectCollection(layout.tabs[index]); (event.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[index])?.focus(); } }}>{layout.locale === "zh" ? t(key) : label(key)}</button>{layout.tabs.length > 1 && <button aria-label={`Close ${label(key)} view`} disabled={key === "workspace" && workspaceDraft} onClick={() => { if (key === "workspace") setWorkspaceOpened(false); const tabs = layout.tabs.filter(item => item !== key); setLayout(current => ({ ...current, tabs, active: current.active === key ? tabs[0] : current.active })); if (collection === key) { setDetails(null); setSkillContent(null); selectedId.current = null; setQuery(""); } }}>×</button>}</div>)}</div>}
     {collection !== "environments" && collection !== "workspace" && collection !== "usage" && collection !== "automations" && <label className="operations-search">{t("Search records")}<input ref={searchRef} aria-label="Search records" value={query} onChange={event => setQuery(event.target.value)} placeholder="Ctrl / ⌘ F" /></label>}
-    <section id="operations-records" role="tabpanel" aria-label={label(collection)} className="operations-records">
-      {workspaceOpened && <div hidden={collection !== "workspace"}><DeveloperWorkbench key={connectionEpoch} onDraftChange={setWorkspaceDraft} onOpenEnvironments={() => selectCollection("environments")} /></div>}
+    <section id="operations-records" role={studioLocale ? "region" : "tabpanel"} aria-label={layout.locale === "zh" ? t(collection) : label(collection)} className="operations-records">
+      {workspaceOpened && <div hidden={collection !== "workspace"}><DeveloperWorkbench key={connectionEpoch} locale={layout.locale} onDraftChange={setWorkspaceDraft} onDraftSnapshot={onDraftSnapshot} onOpenEnvironments={() => selectCollection("environments")} /></div>}
       {automationsOpened && <div hidden={collection !== "automations"}><AutomationInspector human={human} approvals={snapshot?.approvals ?? []} /></div>}
-      {collection === "workspace" || collection === "automations" ? null : collection === "usage" ? <DeveloperPlatform modelsOnly /> : collection === "environments" ? <EnvironmentInspector key={getConfig().url} /> : !snapshot ? <p>{t("Waiting for authoritative runtime data.")}</p> : (snapshot[collection]?.length ?? 0) === 0 ? <p>{layout.locale === "zh" ? `暂无${t(collection)}记录。` : `No ${label(collection)} recorded.`}</p> : rows.length === 0 ? <p>{t("No matching records.")}</p> : rows.map((row, index) => {
+      {collection === "workspace" || collection === "automations" ? null : collection === "usage" ? <DeveloperPlatform modelsOnly locale={layout.locale} /> : collection === "environments" ? <EnvironmentInspector key={getConfig().url} /> : !snapshot ? <p>{t("Waiting for authoritative runtime data.")}</p> : (snapshot[collection]?.length ?? 0) === 0 ? <p>{layout.locale === "zh" ? `暂无${t(collection)}记录。` : `No ${label(collection)} recorded.`}</p> : rows.length === 0 ? <p>{t("No matching records.")}</p> : rows.map((row, index) => {
         const id = rowId(row);
         const status = collection === "skills" ? row.provider === "catalog" ? "AVAILABLE" : row.enabled ? "ENABLED" : "DISABLED" : text(row, ["effective_status", "state", "status", "lifecycle", "connectivity_state", "event_type", "integrity"]);
         const simulated = record(row.metadata).simulation === true || simulatedDevices.has(typeof row.target_resource_id === "string" ? row.target_resource_id : "");

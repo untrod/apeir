@@ -125,7 +125,7 @@
 .studio-extensions [hidden] { display: none; }
 
 /* Everyday window management stays available independently of widget edit mode. */
-.studio-session { height:100%; overflow:hidden; }
+.studio-session { position:relative; height:100%; overflow:hidden; }
 .studio-workbench { display:flex; flex:1; min-width:0; min-height:0; }
 .studio-workbench > .studio-dock { min-width:0; }
 .studio-activity-rail { display:flex; flex-direction:column; gap:4px; width:76px; flex-shrink:0; padding:8px 4px; overflow-y:auto; border-right:1px solid var(--nous-border); background:var(--nous-surface); }
@@ -168,3 +168,25 @@
 .studio-dock .flexlayout__splitter { background:var(--nous-bg); }
 .studio-dock .flexlayout__splitter:hover { background:var(--nous-surface-active); }
 .studio-shell .provider-catalog[hidden] { display:none; }
+
+.studio-session .studio-picker {
+  position:absolute; z-index:90; top:48px; width:min(340px, calc(100% - 24px));
+  box-sizing:border-box; max-height:calc(100% - 64px); padding:12px;
+  border:1px solid var(--nous-border); border-radius:6px; box-shadow:0 6px 20px #0002;
+}
+.studio-picker.add { right:8px; }
+.studio-picker.browse { left:min(76px, max(8px, 100% - 352px)); }
+.studio-picker header { margin:8px 0; }
+.studio-picker label { min-width:0; }
+.studio-picker details > div { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.studio-picker details button { overflow-wrap:anywhere; }
+.studio-picker summary { border-top:1px solid var(--nous-border); padding:9px 4px; }
+.studio-panel-host .developer-focused .developer-editor-surface { min-height:300px; overflow:auto !important; }
+.studio-panel-host .developer-editor-surface [role=tabpanel] { min-height:240px; }
+.studio-panel-host .developer-editor-surface:has(.editor-review) textarea { min-height:90px !important; }
+.studio-panel-host .developer-file-browser > details > div:first-of-type { padding:8px !important; }
+.studio-panel-host .developer-focused .developer-file-browser button { min-width:0; padding:6px 8px !important; }
+@container (max-width: 600px) {
+  .studio-panel-host .developer-focused .developer-file-browser { flex:none; max-height:40%; }
+  .studio-panel-host .developer-focused .developer-editor-area { flex:1; min-height:0; }
+}

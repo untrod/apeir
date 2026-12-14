@@ -78,3 +78,17 @@
 .operations-automation article { display:block; min-width:0; }
 .operations-automation article button { max-width:calc(100% - 8px); margin:4px 8px 4px 0; overflow-wrap:anywhere; white-space:normal; }
 .operations-automation pre { max-width:100%; max-height:400px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
+
+.operations-console.embedded-operations { padding:12px; box-sizing:border-box; }
+.embedded-operations .operations-header { margin:0 0 8px; }
+.embedded-operations .operations-health { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:10px 0; padding:10px; }
+.embedded-operations .operations-health strong { font-size:16px; }
+.embedded-operations .operations-health p { margin:4px 0; }
+.embedded-operations .operations-demo { margin:6px 0; }
+.embedded-operations .operations-workbench { min-height:0; border-radius:4px; }
+.embedded-operations .operations-controls select { min-height:36px; max-width:100%; text-transform:capitalize; }
+.embedded-operations .operations-controls { min-width:0; }
+@container (max-width: 760px) {
+  .embedded-operations .operations-workbench { display:block; }
+  .embedded-operations .operations-evidence { max-width:100%; box-sizing:border-box; }
+}

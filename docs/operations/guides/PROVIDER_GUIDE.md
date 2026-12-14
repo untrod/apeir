@@ -146,6 +146,19 @@ Automatic local detection accepts exact loopback hosts. A profile called
 A trusted remote inference node needs an explicit host locality declaration.
 PRIVATE/OFFLINE routing does not silently switch to cloud services.
 
+### Check pricing before sending a request
+
+In **Models**, choose **Model to test** and expand **Pricing setup**. Enter the
+rates from the provider for this exact model in USD per million tokens. Include
+cache pricing when the provider meters cached tokens. Merge the generated entry
+into the host catalog as described below. The form only prepares JSON. It never
+changes the host budget or sends a test request.
+
+若对话提示缺少模型费率，打开“模型”，选择“待测试模型”，展开“费率配置”。
+按服务商公布的价格填写，单位是美元／百万 Token。把生成的条目合并到现有费率表，
+将运行服务的电脑上的 `APEIR_MODEL_PRICING_FILE` 指向该文件的绝对路径，
+再重启应用。重试前查看原执行记录。请勿把收费模型的价格填成零。
+
 ### Price an unmetered local model
 
 If you control the local server and have verified that it serves this model

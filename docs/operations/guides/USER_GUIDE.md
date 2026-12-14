@@ -37,14 +37,28 @@ the left, Chat on the right, with Tasks/Evidence opened below when needed. Saved
 keep their original positions and panels. Apply a different preset through
 **Layout → Template**, or reopen your saved arrangement from the layout library.
 The left rail selects Overview, Develop, Workflow, Run, Resources, or Tools.
-**Ctrl/Cmd+K** finds and focuses an existing panel; **More / Add panel** opens the
-searchable library to create another instance. All existing modules remain available.
+**Panels** switches to an open panel or opens it if needed. Use **+** to add a
+separate instance. Both menus float above the workspace. Press **Esc** to dismiss.
+**Ctrl/Cmd+K** searches panels and recorded activity.
 Project details, editor display settings and recorded model inputs are available
 from the editor toolbar. They no longer take several rows above the file.
 
 新工作区采用软件开发布局：文件与编辑器在左，对话在右，任务和证据在需要时从下方打开。
 已有布局不会被改写。在“布局 → 模板”中可切换预设；项目详情、视图设置和模型输入
-记录收在编辑器工具栏中。按 Ctrl/Cmd+K 可查找并返回已有面板。
+记录收在编辑器工具栏中。左侧“面板”优先切回已有窗口。需要同时打开两份时，
+用顶部的“+”。按 Esc 收起菜单。
+
+Choose a project file or click **New file**. Enter a project-relative path and
+press **Ctrl/Cmd+S** or **Save…** to review the diff. Confirm the save, then
+approve the original request if prompted. The file stays unchanged until the
+write succeeds. Changing the path creates a copy at a new location. To update
+an existing file, open it first so Studio can check its version.
+
+打开项目文件或点“新建文件”，填写相对项目目录的路径。按 **Ctrl/Cmd+S** 或点
+**保存…** 核对差异，再点 **确认保存**。如需审批，核对原请求后再批准。
+改路径会另存一份。要修改已有文件，请先打开它。根目录的 `workspace.json`
+是只读配置，默认收在“工作区配置”里。
+
 In Studio, **Discuss saved file** sends the saved path/version reference to the
 existing Chat panel. It does not read or send the file yet. Send or clear a Chat
 draft before replacing its selected context. The editor retains its own scroll

@@ -589,3 +589,20 @@ it("reopens Workspace state on a same-address identity change without carrying o
     expect(JSON.stringify(localStorage)).not.toContain("private original draft");
   } finally { close(); Element.prototype.scrollIntoView = originalScroll; }
 });
+
+it("uses Studio language and leaves shortcuts outside the console alone", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true, data: fixture }) }));
+  render(<><input aria-label="Other editor" /><OperationsConsole studioLocale="zh" /></>);
+  await screen.findByRole("button", { name: "uncertain-effect-1" });
+  expect(screen.queryByRole("navigation", { name: "Runtime collections" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "执行与现实" })).toBeNull();
+  const outside = screen.getByLabelText("Other editor");
+  outside.focus();
+  expect(fireEvent.keyDown(outside, { key: "f", ctrlKey: true })).toBe(true);
+  expect(outside).toHaveFocus();
+  const views = screen.getByRole("combobox", { name: "工作区资源" });
+  fireEvent.change(views, { target: { value: "nodes" } });
+  expect(screen.getByRole("button", { name: "jetson-sim-1" })).toBeInTheDocument();
+  fireEvent.keyDown(views, { key: "f", ctrlKey: true });
+  expect(screen.getByLabelText("Search records")).toHaveFocus();
+});

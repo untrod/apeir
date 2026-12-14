@@ -60,15 +60,15 @@ export const STUDIO_PANELS: readonly PanelContribution[] = [
   { type: "devices", en: "Devices", zh: "设备", owner: "Reality DeviceRegistry projection", render: () => <Projection collection="devices" /> },
   { type: "workflow", en: "Workflow Builder", zh: "工作流编辑", owner: "WorkflowRuntime / Store / Governance", render: p => <Suspense fallback={<p role="status">LOADING · Workflow</p>}><StudioWorkflow {...p} /></Suspense> },
   { type: "environment", en: "Environment", zh: "环境", owner: "EnvironmentRuntime", render: () => <EnvironmentInspector /> },
-  { type: "inspector", en: "Inspector", zh: "检查器", owner: "Existing Operations Console", render: () => <OperationsConsole /> },
+  { type: "inspector", en: "Inspector", zh: "检查器", owner: "Existing Operations Console", render: p => <OperationsConsole studioLocale={p.locale} onDraftChange={p.onDraftChange} onDraftSnapshot={p.onDraftSnapshot} /> },
   { type: "evidence", en: "Evidence Metadata", zh: "证据元数据", owner: "DistributedWork receipt / verification metadata", preferredDock: "bottom", render: () => <Projection collection="evidence" /> },
-  { type: "terminal", en: "Controlled Commands", zh: "受控命令", owner: "Existing Workbench / ProcessSession; not PTY", render: p => <DeveloperWorkbench navigation={p.navigation} embeddedConversation={false} onDraftChange={p.onDraftChange} onDraftSnapshot={p.onDraftSnapshot} /> },
+  { type: "terminal", en: "Controlled Commands", zh: "受控命令", owner: "Existing Workbench / ProcessSession; not PTY", render: p => <DeveloperWorkbench navigation={p.navigation} locale={p.locale} embeddedConversation={false} onDraftChange={p.onDraftChange} onDraftSnapshot={p.onDraftSnapshot} /> },
   { type: "diagnostics", en: "Diagnostics", zh: "诊断", owner: "Runtime health projection", render: () => <Projection collection="runtime" /> },
   { type: "documents", en: "Documents", zh: "文档", owner: "DocumentRuntime", render: () => <DocumentWorkbench /> },
   { type: "simulation", en: "Simulation", zh: "仿真", owner: "SimulationRuntime", render: () => <SimulationWorkbench /> },
   { type: "usage", en: "Model Usage", zh: "模型用量", owner: "CostController / Usage accounting", render: p => <StudioUsage isVisible={p.isVisible} locale={p.locale} open={p.open} /> },
   { type: "activity", en: "Governance Activity", zh: "治理活动", owner: "GovernanceStore audit projection", preferredDock: "bottom", render: () => <Projection collection="activity" /> },
-  { type: "operations", en: "Operations Console", zh: "操作控制台", owner: "Existing Console / Governance", render: () => <OperationsConsole /> },
+  { type: "operations", en: "Operations Console", zh: "操作控制台", owner: "Existing Console / Governance", render: p => <OperationsConsole studioLocale={p.locale} onDraftChange={p.onDraftChange} onDraftSnapshot={p.onDraftSnapshot} /> },
 ];
 
 export function useStudioPanels(): readonly PanelContribution[] {

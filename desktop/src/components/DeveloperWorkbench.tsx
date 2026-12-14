@@ -100,6 +100,18 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
   const [error, setError] = useState("");
   const [layout, setLayout] = useState(preferences);
   const [filesOpen, setFilesOpen] = useState(true);
+  const editorId = React.useId();
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const review = useRef<HTMLDivElement>(null);
+  const folders = useMemo(() => {
+    const groups = new Map<string, WorkbenchFileEntry[]>();
+    for (const item of listing?.files ?? []) {
+      const folder = item.path.slice(0, item.path.lastIndexOf("/") + 1);
+      if (!groups.has(folder)) groups.set(folder, []);
+      groups.get(folder)!.push(item);
+    }
+    return groups;
+  }, [listing]);
   const columns = useRef<HTMLDivElement>(null);
   const toolbar = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -151,15 +163,18 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
 
   useEffect(() => { void refresh().catch(cause => setError(errorMessage(cause, "Workspace unavailable."))); }, [refresh]);
 
+  // A changed path creates a copy. Never reuse the original version to overwrite another file.
+  const writeVersion = filePath.trim() === loadedPath ? loadedSha256 : "";
+  const metadata = filePath.trim().toLowerCase() === "workspace.json";
   const dirty = content !== loadedContent || filePath !== loadedPath;
   const protectedDraft = dirty || tabs.some(tab => tab.id !== activeTab && tabIsDirty(tab));
   useEffect(() => { onDraftChange?.(protectedDraft || !!pending || proposalBusy); }, [protectedDraft, pending, proposalBusy, onDraftChange]);
   useEffect(() => {
     onDraftSnapshot?.([
-      ...tabs.filter(tab => tab.id !== activeTab && tabIsDirty(tab)).map(tab => ({ path: tab.path, content: tab.content, originalSha256: tab.sha256 })),
-      ...(dirty ? [{ path: filePath, content, originalSha256: loadedSha256 }] : []),
+      ...tabs.filter(tab => tab.id !== activeTab && tabIsDirty(tab)).map(tab => ({ path: tab.path, content: tab.content, originalSha256: tab.path.trim() === tab.loadedPath ? tab.sha256 : "" })),
+      ...(dirty ? [{ path: filePath, content, originalSha256: writeVersion }] : []),
     ]);
-  }, [tabs, activeTab, dirty, filePath, content, loadedSha256, onDraftSnapshot]);
+  }, [tabs, activeTab, dirty, filePath, content, writeVersion, onDraftSnapshot]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (protectedDraft || pending || proposalBusy) { event.preventDefault(); event.returnValue = ""; } };
     window.addEventListener("beforeunload", warn);
@@ -222,7 +237,7 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
 
   const loadFile = async (path: string) => {
     if (!path || busy || pending || closeTarget !== null) return;
-    const existing = tabs.find(tab => tab.controller === getConfig().url && (tab.path === path || tab.loadedPath === path));
+    const existing = tabs.map(tab => tab.id === activeTab ? currentTab() : tab).find(tab => tab.controller === getConfig().url && (tab.path === path || tab.loadedPath === path));
     if (existing) { switchTab(existing.id); return; }
     if (tabs.length >= maxEditorTabs) { setError("Close a file tab before opening another; the editor is limited to 12 tabs."); return; }
     const controller = getConfig().url;
@@ -246,11 +261,17 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
     const existing = path && tabs.find(tab => tab.controller === getConfig().url && (tab.path === path || tab.loadedPath === path));
     if (existing) { switchTab(existing.id); return; }
     if (tabs.length >= maxEditorTabs) { setError("Close a file tab before opening another; the editor is limited to 12 tabs."); return; }
-    const id = ++tabSequence.current;
+    const taken = new Set([filePath, ...tabs.map(tab => tab.path), ...(listing?.files ?? []).map(item => item.path)]);
+    let id = ++tabSequence.current;
+    while (!path && taken.has(`untitled-${id}.py`)) id = ++tabSequence.current;
     const tab: EditorTab = { id, controller: getConfig().url, path: path ?? `untitled-${id}.py`,
       content: "", loadedPath: "", loadedContent: "", sha256: "", preview: null, writeResult: null };
     rememberTab(tab); restoreTab(tab);
   };
+
+  useEffect(() => {
+    if (activeTab !== null && globalThis.document.activeElement?.getAttribute("role") !== "tab") editor.current?.focus();
+  }, [activeTab]);
 
   const navigationHandled = useRef<string>();
   useEffect(() => {
@@ -287,21 +308,21 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
     if (nextIndex < 0) return;
     event.preventDefault(); switchTab(tabs[nextIndex].id);
     if (!busy && !pending && closeTarget === null && tabs[nextIndex].controller === getConfig().url) {
-      document.getElementById(`workbench-tab-${tabs[nextIndex].id}`)?.focus();
+      document.getElementById(`${editorId}-tab-${tabs[nextIndex].id}`)?.focus();
     }
   };
 
   const showPreview = async () => {
-    if (!filePath.trim() || busy) return;
+    if (!filePath.trim() || metadata || busy || pending || closeTarget !== null) return;
     const controller = getConfig().url;
     setBusy(true); setError("");
     try {
       if (controller !== loadedController) throw new Error("Controller changed; reload the original file.");
       assertConnection();
-      const result = await previewWorkbenchWrite(filePath.trim(), content, loadedSha256);
+      const result = await previewWorkbenchWrite(filePath.trim(), content, writeVersion);
       assertConnection();
       if (controller !== getConfig().url) throw new Error("Controller changed; discard this preview.");
-      setPreview(result);
+      setWriteResult(null); setPreview(result);
     }
     catch (cause) { setError(errorMessage(cause, "Diff preview could not be created.")); }
     finally { setBusy(false); }
@@ -316,8 +337,8 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
   };
 
   const save = async (reviewed?: Extract<PendingAction, { kind: "save" }>) => {
-    if (busy || !filePath.trim()) return;
-    const action = reviewed || { kind: "save" as const, path: filePath.trim(), content, sha256: loadedSha256, approvalId: "", controller: loadedController };
+    if (busy || metadata || !filePath.trim() || !preview || !dirty || closeTarget !== null) return;
+    const action = reviewed || { kind: "save" as const, path: filePath.trim(), content, sha256: writeVersion, approvalId: "", controller: loadedController };
     if (action.controller !== getConfig().url) { setError("Controller changed; review the original file again."); return; }
     setBusy(true); setError("");
     try {
@@ -325,9 +346,11 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
       const result = await writeWorkbenchFile(action.path, action.content, action.sha256);
       assertConnection();
       if (action.controller !== getConfig().url) throw new Error("Controller changed; inspect the original save outcome.");
-      setPreview(result); setLoadedPath(action.path); setLoadedContent(action.content); setLoadedSha256(result.after_sha256); setPending(null); setReference(undefined);
-      await refresh(); await showEvents(result.run_id);
+      setPreview(null); setFilePath(action.path); setLoadedPath(action.path); setLoadedContent(action.content); setLoadedSha256(result.after_sha256); setPending(null); setReference(undefined);
       setWriteResult(result);
+      try { await refresh(); }
+      catch { setError(t("File saved. Refresh the project list to see it.", "文件已保存，请刷新项目文件列表。")); }
+      await showEvents(result.run_id);
     } catch (cause) {
       if (!captureApproval(cause, action)) setError(`${errorMessage(cause, "Save could not be confirmed.")} Reload original state before repeating; no automatic retry.`);
     } finally { setBusy(false); }
@@ -339,14 +362,20 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
     try {
       if (action.controller !== getConfig().url) throw new Error("Controller changed; review original request again.");
       assertConnection();
-      await approvalAction(action.approvalId, decision);
+      await approvalAction(action.approvalId, decision, assertConnection);
       assertConnection(); setPending(null);
       if (action.controller !== getConfig().url) throw new Error("Controller changed; original request was not resumed.");
       setBusy(false);
+      if (decision === "deny" && action.kind === "save") setPreview(null);
       if (decision === "approve") {
         if (action.kind === "save") await save(action); else await run(action);
       }
-    } catch (cause) { setError(errorMessage(cause, "Decision could not be confirmed.")); }
+    } catch (cause) {
+      if (cause instanceof ApiError && ["NOUS_FORBIDDEN", "NOUS_UNAUTHENTICATED", "NOUS_HUMAN_APPROVAL_REQUIRED"].includes(cause.code)) {
+        setError(t("Approval needs an authorized human session. Keep a copy of your draft before signing in through Operations Console. Check the original request before continuing.",
+          "审批需要有权限的用户会话。请先复制保存草稿，再到操作控制台登录。继续前请核对原请求。"));
+      } else setError(errorMessage(cause, "Decision could not be confirmed."));
+    }
     finally { setBusy(false); }
   };
 
@@ -391,8 +420,8 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
 
   const proposalDrafts = activeTab === null ? [] : [currentTab(), ...tabs.filter(tab => tab.id !== activeTab)]
     .filter(tab => tab.controller === getConfig().url && tabIsDirty(tab))
-    .map(tab => ({ path: tab.path, content: tab.content, expected_sha256: tab.sha256,
-      expected_exists: !!tab.loadedPath }));
+    .map(tab => ({ path: tab.path, content: tab.content, expected_sha256: tab.path.trim() === tab.loadedPath ? tab.sha256 : "",
+      expected_exists: !!tab.loadedPath && tab.path.trim() === tab.loadedPath }));
 
   const refreshAppliedFiles = async (proposal: WorkspaceProposal) => {
     const controller = getConfig().url;
@@ -420,6 +449,28 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
     } catch (cause) { setError(errorMessage(cause, "Applied files could not be reloaded. Original evidence remains inspectable.")); }
     finally { setBusy(false); }
   };
+
+  const fileButton = (item: WorkbenchFileEntry | typeof searchResults[number], index: number) => (
+    <button key={`${item.path}-${index}`} title={item.path} onClick={() => selectFile(item.path)}
+      className="project-file" aria-current={item.path === loadedPath ? "page" : undefined} disabled={busy || !!pending}>
+      {"line" in item ? `${item.path}:${item.line}` : item.path.split("/").at(-1)}
+      {"text" in item && <small>{item.text}</small>}
+    </button>
+  );
+
+  useEffect(() => {
+    if (pending?.kind === "save") review.current?.querySelector<HTMLElement>(".editor-approval")?.focus();
+    else if (preview && dirty) review.current?.focus();
+  }, [preview, dirty, pending]);
+
+  const approval = pending && <section aria-label="Workbench approval" tabIndex={-1} className="editor-approval">
+    <strong>{t("Explicit approval required", "需要独立审批")} · {pending.kind === "save" ? pending.path : `${pending.profile} ${pending.target}`}</strong>
+    <details><summary>{t("Request ID", "请求编号")}</summary>{pending.approvalId}</details>
+    <button disabled={busy} style={btnPrimary} onClick={() => void decide("approve")}>
+      {t(`Approve once and ${pending.kind}`, pending.kind === "save" ? "批准一次并保存" : "批准一次并运行")}
+    </button>
+    <button disabled={busy} style={btnSecondary} onClick={() => void decide("deny")}>{t("Deny original request", "拒绝原始请求")}</button>
+  </section>;
 
   return <div className={`developer-panel ${embeddedConversation ? "" : "developer-focused"}`}>
     <header className="developer-toolbar" ref={toolbar} onKeyDown={event => {
@@ -461,7 +512,7 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
         <details open={filesOpen} onToggle={event => setFilesOpen(event.currentTarget.open)}><summary>{t("Project files", "项目文件")}</summary>
         <div style={{ padding: space.md, borderBottom: `1px solid ${colors.borderLight}` }}>
           <div style={{ display: "flex", gap: space.xs }}>
-            <input aria-label="Search workspace" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void search(); }} placeholder={t("Search files", "搜索文件")} style={{ ...input, minWidth: 0, flex: 1 }} />
+            <input aria-label="Search workspace" value={searchQuery} onChange={(event) => { setSearchQuery(event.target.value); setSearchResults([]); }} onKeyDown={(event) => { if (event.key === "Enter") void search(); }} placeholder={t("Search files", "搜索文件")} style={{ ...input, minWidth: 0, flex: 1 }} />
             <button onClick={() => void search()} disabled={busy || searchQuery.trim().length < 2} style={btnSecondary}>{t("Find", "查找")}</button>
           </div>
           <div style={{ display: "flex", gap: space.xs, marginTop: space.sm }}>
@@ -470,23 +521,34 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
           </div>
         </div>
         <div style={{ maxHeight: 520, overflow: "auto" }}>
-          {(searchResults.length ? searchResults : listing?.files || []).map((item: WorkbenchFileEntry | { path: string; line: number; text: string }, index) => (
-            <button key={`${item.path}-${"line" in item ? item.line : index}`} onClick={() => selectFile(item.path)} disabled={busy || !!pending} style={{ width: "100%", border: "none", borderBottom: `1px solid ${colors.borderLight}`, padding: space.md, background: filePath === item.path ? colors.accentSoft : colors.surface, color: filePath === item.path ? colors.accent : colors.text, cursor: "pointer", textAlign: "left", fontFamily: typo.font }}>
-              <div style={{ fontFamily: typo.mono, fontSize: typo.xs, overflowWrap: "anywhere" }}>{item.path}{"line" in item ? `:${item.line}` : ""}</div>
-              {"text" in item && <div style={{ color: colors.textTertiary, fontSize: typo.xs, marginTop: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.text}</div>}
-            </button>
-          ))}
-          {!listing?.files.length && <div style={{ padding: space.md, color: colors.textTertiary, fontSize: typo.sm }}>No editable files found.</div>}
+          {searchResults.length ? searchResults.map((item, index) => fileButton(item, index)) : <>
+            {folders.get("")?.filter(file => file.path !== "workspace.json").map(fileButton)}
+            {[...folders].map(([folder, files]) => folder && <details className="project-folder" key={folder}>
+              <summary>{folder} · {files.length}</summary>
+              {files.map(fileButton)}
+            </details>)}
+            {folders.get("")?.some(file => file.path === "workspace.json") && <details className="project-folder">
+              <summary>{t("Workspace settings · read-only", "工作区配置 · 只读")}</summary>
+              {folders.get("")?.filter(file => file.path === "workspace.json").map(fileButton)}
+            </details>}
+          </>}
+          {!listing?.files.length && <div style={{ padding: space.md, color: colors.textTertiary, fontSize: typo.sm }}>{t("No editable files found.", "暂无可编辑文件。")}</div>}
         </div>
         </details>
       </aside>
 
-      <main className="developer-editor-area" style={{ display: "grid", gap: space.md, minWidth: 0 }}>
+      <main className="developer-editor-area" onKeyDown={event => {
+        if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return;
+        event.preventDefault();
+        if (event.repeat || !dirty || pending || busy) return;
+        if (preview) review.current?.focus();
+        else void showPreview();
+      }} style={{ display: "grid", gap: space.md, minWidth: 0 }}>
         <section className="developer-editor-surface" style={{ ...panel, overflow: "hidden" }}>
           <div role="tablist" aria-label="Open workspace files" className="developer-file-tabs">
             {tabs.map(tab => <div key={tab.id} className="developer-file-tab">
-              <button id={`workbench-tab-${tab.id}`} role="tab" aria-label={tab.id === activeTab ? filePath : tab.path}
-                aria-controls="workbench-editor" aria-selected={tab.id === activeTab} tabIndex={tab.id === activeTab ? 0 : -1}
+              <button id={`${editorId}-tab-${tab.id}`} role="tab" aria-label={tab.id === activeTab ? filePath : tab.path}
+                aria-controls={editorId} aria-selected={tab.id === activeTab} tabIndex={tab.id === activeTab ? 0 : -1}
                 disabled={busy || !!pending || closeTarget !== null} onClick={() => switchTab(tab.id)} onKeyDown={event => tabKeyDown(event, tab.id)}
                 style={{ ...btnSecondary, background: tab.id === activeTab ? colors.accentSoft : colors.surface }}>
                 {tab.id === activeTab ? filePath : tab.path}{(tab.id === activeTab ? dirty : tabIsDirty(tab)) ? " •" : ""}
@@ -495,24 +557,37 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
                 onClick={() => closeTab(tab.id)} style={btnSecondary}>×</button>
             </div>)}
           </div>
-          <div role="tabpanel" id="workbench-editor" aria-labelledby={activeTab === null ? undefined : `workbench-tab-${activeTab}`}>
+          <div role="tabpanel" id={editorId} aria-labelledby={activeTab === null ? undefined : `${editorId}-tab-${activeTab}`}>
+          {activeTab === null && <div className="editor-start">
+            <span>{t("Choose a project file or create one.", "打开项目文件，或新建一个文件。")}</span>
+            <button style={btnPrimary} disabled={busy || !!pending} onClick={() => newFile()}>{t("Create file", "开始新建")}</button>
+          </div>}
           <div className="developer-editor-actions" style={{ padding: space.md, borderBottom: `1px solid ${colors.borderLight}`, display: "flex", gap: space.sm, alignItems: "center", flexWrap: "wrap" }}>
-            <input disabled={busy || !!pending || activeTab === null} aria-label="Workspace file path" value={filePath} onChange={(event) => { setFilePath(event.target.value); setPreview(null); setReference(undefined); }} placeholder={t("Open or create a file", "打开或新建文件")} style={{ ...input, flex: "1 1 180px", minWidth: 0, fontFamily: typo.mono }} />
+            <input disabled={busy || !!pending || activeTab === null} aria-label="Workspace file path" value={filePath} onChange={(event) => { setFilePath(event.target.value); setWriteResult(null); setPreview(null); setReference(undefined); }} placeholder={t("Open or create a file", "打开或新建文件")} style={{ ...input, flex: "1 1 180px", minWidth: 0, fontFamily: typo.mono }} />
             <button onClick={() => { const saved = { path: filePath, sha256: loadedSha256, controller: loadedController }; if (onDiscussSavedFile) onDiscussSavedFile(saved); else { setReference(saved); setLayout(value => ({ ...value, conversation: true })); } }} disabled={busy || !!pending || dirty || !loadedSha256} style={btnSecondary}>{t("Discuss saved file", "讨论已保存文件")}</button>
-            <span style={{ color: dirty ? colors.warning : colors.textTertiary, fontSize: typo.xs }}>{dirty ? t("Unsaved", "未保存") : loadedSha256 ? t("Saved", "已保存") : t("No file selected", "未选择文件")}</span>
-            <button onClick={() => void showPreview()} disabled={busy || !!pending || !filePath.trim()} style={btnSecondary}>{t("Preview diff", "预览差异")}</button>
-            <button onClick={() => void save()} disabled={busy || !!pending || !filePath.trim() || !dirty || !preview} style={{ ...btnPrimary, opacity: busy || !!pending || !dirty || !preview ? 0.55 : 1 }}>{t("Save atomically", "保存修改")}</button>
+            <span role="status" style={{ color: dirty ? colors.warning : colors.textTertiary, fontSize: typo.xs }}>{metadata ? t("Read-only · change path to copy", "只读 · 修改路径可另存") : dirty ? t("Unsaved", "未保存") : loadedSha256 ? t("Saved", "已保存") : t("No file selected", "未选择文件")}</span>
+            {dirty && !preview && !metadata && <button onClick={() => void showPreview()}
+              disabled={busy || !!pending || !filePath.trim()} title={t("Preview diff · Ctrl/⌘ S", "预览差异 · Ctrl/⌘ S")}
+              style={btnPrimary}>{writeVersion || !loadedPath ? t("Save…", "保存…") : t("Save as…", "另存为…")}</button>}
           </div>
-          <textarea disabled={busy || !!pending || activeTab === null} aria-label="Code editor" value={content} onChange={(event) => { setContent(event.target.value); setPreview(null); setReference(undefined); }} spellCheck={false} style={{ width: "100%", minHeight: 420, resize: "vertical", border: "none", outline: "none", padding: space.lg, boxSizing: "border-box", background: colors.surface, color: colors.text, fontFamily: typo.mono, fontSize: layout.fontSize, lineHeight: 1.55 }} />
+          {preview && dirty && <div className="editor-review" ref={review} tabIndex={-1}>
+            <strong>{t("Review changes", "核对修改")} · {filePath.trim()}</strong>
+            <details><summary>{t("File versions", "文件版本")}</summary>
+              {preview.before_sha256 || t("New file", "新文件")} → {preview.after_sha256}
+            </details>
+            <pre>{preview.diff || t("No line differences. Check file versions.", "没有行差异，请核对文件版本。")}</pre>
+            {pending?.kind === "save" ? approval : <div style={{ display: "flex", gap: space.sm, flexWrap: "wrap" }}>
+              <button onClick={() => void save()} disabled={busy || !!pending} style={btnPrimary}>{t("Save atomically", "确认保存")}</button>
+              <button disabled={busy || !!pending} onClick={() => { setPreview(null); editor.current?.focus(); }} style={btnSecondary}>{t("Back to editor", "返回编辑")}</button>
+            </div>}
+          </div>}
+          <textarea ref={editor} readOnly={metadata || !!pending} disabled={busy || activeTab === null} aria-label="Code editor" value={content} onChange={(event) => { setContent(event.target.value); setWriteResult(null); setPreview(null); setReference(undefined); }} spellCheck={false} style={{ width: "100%", minHeight: 420, resize: "vertical", border: "none", outline: "none", padding: space.lg, boxSizing: "border-box", background: colors.surface, color: colors.text, fontFamily: typo.mono, fontSize: layout.fontSize, lineHeight: 1.55 }} />
           </div>
         </section>
 
-        {preview && <section style={{ ...panel, padding: space.md }}>
-          <div style={{ color: colors.text, fontWeight: typo.semibold }}>Proposed / saved change</div>
-          <div style={{ color: colors.textTertiary, fontSize: typo.xs, margin: `${space.xs} 0 ${space.sm}` }}>{preview.before_sha256 || "new file"} → {preview.after_sha256}</div>
-          <pre style={{ margin: 0, maxHeight: 280, overflow: "auto", padding: space.md, borderRadius: radius.md, background: colors.bg, color: colors.textSecondary, fontFamily: typo.mono, fontSize: typo.xs, whiteSpace: "pre-wrap" }}>{preview.diff || "No content change."}</pre>
-          {writeResult && <p style={{ overflowWrap: "anywhere", fontSize: typo.xs }}>Saved {writeResult.path} · Write run {writeResult.run_id}{writeResult.backup_path && ` · Backup: ${writeResult.backup_path}`}. This file-write record is not a process receipt or effect verification.</p>}
-        </section>}
+        {writeResult && <details><summary>{t("Saved", "已保存")} {writeResult.path}</summary>
+          <p style={{ overflowWrap: "anywhere" }}>{t("Write run", "写入记录")} {writeResult.run_id}{writeResult.backup_path && ` · Backup: ${writeResult.backup_path}`}</p>
+        </details>}
 
         <section style={{ ...panel, padding: space.md }}><WorkspaceProposals drafts={proposalDrafts}
           disabled={operationBusy || !!pending} onBusyChange={setProposalBusy}
@@ -534,7 +609,7 @@ export function DeveloperWorkbench({ navigation, onOpenEnvironments, onDraftChan
       {embeddedConversation && <aside hidden={!layout.conversation} className="developer-collaboration" aria-label="Workspace collaboration"><div className="developer-activity"><button style={btnSecondary} aria-pressed={collaborationMode === "ask"} disabled={busy} onClick={() => setCollaborationMode("ask")}>{t("Ask", "只读分析")}</button><button style={btnSecondary} aria-pressed={collaborationMode === "edit"} disabled={busy} onClick={() => setCollaborationMode("edit")}>{t("Edit", "审查提案")}</button></div><p>{t("File references grant no authority. Edit prepares proposals for human review; execution and tests still require their own admission and backend.", "编辑模式只生成待审查的提案，不授予文件写入或测试执行权限。")}</p><ChatView locale={locale} conversationId={conversationId} onConversationCreated={setConversationId} workspaceFile={reference} onClearWorkspaceFile={() => setReference(undefined)} readOnly={collaborationMode === "ask"} onProposalCreated={setFocusProposalId} onCardClick={event => { const runId = String(event.payload?.run_id || event.metadata?.run_id || ""); if (runId) void showEvents(runId); }} onTraceClick={showTrace} /></aside>}
     </div>
     {closeTarget !== null && <section role="alert" style={{ ...panel, padding: space.md }}><p>Unsaved changes in {closeTarget === activeTab ? filePath : tabs.find(tab => tab.id === closeTarget)?.path}. Keep editing or explicitly discard this draft before closing.</p><button style={btnSecondary} onClick={() => setCloseTarget(null)}>{t("Keep editing", "继续编辑")}</button><button style={btnSecondary} onClick={() => closeTab(closeTarget, true)}>{t("Discard draft and close", "放弃草稿并关闭")}</button></section>}
-    {pending && <section aria-label="Workbench approval" style={{ ...panel, padding: space.md }}><h3>{t("Explicit approval required", "需要独立审批")}</h3><p>Review the original {pending.kind} request: {pending.kind === "save" ? pending.path : `${pending.profile} ${pending.target}`}. Installation, model output and layout settings grant no authority.</p><p>Request {pending.approvalId}</p><button disabled={busy} style={btnPrimary} onClick={() => void decide("approve")}>Approve once and {pending.kind}</button><button disabled={busy} style={btnSecondary} onClick={() => void decide("deny")}>{t("Deny original request", "拒绝原始请求")}</button></section>}
+    {pending?.kind === "run" && approval}
     {layout.activity && <details className="developer-history" open={embeddedConversation || !!selectedRun}><summary>{t("Workspace activity", "工作区活动")}</summary><section aria-label="Workspace persisted activity" style={{ ...panel, padding: space.md }}><h3>{t("Workspace activity", "工作区活动")}</h3><p>{t("Actual EventStream file changes and executions, not keystrokes or monitoring of other applications. File content is not automatically sent to a model.", "显示已记录的文件变更与执行事件；不记录按键、不监控其他应用，也不自动发送文件内容。")}</p><div className="developer-activity">{runs.length ? runs.map(item => <button key={item.run_id} onClick={() => void showEvents(item.run_id)} style={btnSecondary}>{item.task_id} · {item.state}</button>) : <p>{t("No persisted workspace operations.", "尚无工作区操作记录。")}</p>}</div>{selectedRun && <p>Run {selectedRun}</p>}{events.map((event, index) => <details key={event.event_id || index}><summary>{event.sequence} · {event.event_type} · {event.timestamp}</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(event.payload, null, 2)}</pre></details>)}</section></details>}
     {traceView && traceView.controller === getConfig().url && <DetailDrawer view={{ kind: "trace", traceId: traceView.traceId }} onClose={() => setTraceView(null)} />}
   </div>;

@@ -52,7 +52,7 @@ test("Automation creates a real Cron Workflow, consumes one wall-clock occurrenc
   await page.getByRole("textbox", { name: "Search panels" }).fill("Operations Console");
   await page.getByRole("button", { name: "Operations Console", exact: true }).click();
   const console = page.getByRole("main", { name: "Operations console" });
-  await console.getByRole("button", { name: "automations", exact: true }).click();
+  await console.getByRole("combobox", { name: "Workspace resources" }).selectOption("automations");
   const automation = page.getByLabel("Automation inspector");
   await expect(automation.getByRole("button", { name: "Create simulated Automation" })).toBeEnabled();
   await automation.getByLabel("Automation source").selectOption("workflow");
@@ -1114,10 +1114,10 @@ test("Project notes save through approval, refresh from disk and attach only in 
   await expect(page.getByRole("textbox", { name: "Workspace file path", exact: true })).toHaveValue(names.path);
   await expect(readFile(join(directory, names.path))).rejects.toMatchObject({ code: "ENOENT" });
   await page.getByRole("textbox", { name: "Code editor", exact: true }).fill(draft);
-  await page.getByRole("button", { name: "Preview diff", exact: true }).click();
+  await page.getByRole("button", { name: "Save…", exact: true }).click();
   await page.getByRole("button", { name: "Save atomically", exact: true }).click();
   const approval = page.getByRole("button", { name: "Approve once and save", exact: true });
-  await expect(approval).toBeVisible();
+  await expect(approval).toBeInViewport();
   await expect(readFile(join(directory, names.path))).rejects.toMatchObject({ code: "ENOENT" });
   await approval.click();
   await expect.poll(() => readFile(join(directory, names.path), "utf8").catch(() => "")).toBe(draft);
@@ -1813,7 +1813,11 @@ test("Settings and bounded splitters preserve original panel drafts and restore 
   await expect(editor).toHaveValue("UNSAVED_BOUNDED_SPLIT_DRAFT");
   await expect(prompt).toHaveValue("UNSENT_BOUNDED_SPLIT_PROMPT");
   await editor.fill(original); await prompt.fill("");
-  await page.reload(); await expect(chat).toBeVisible(); await expect(editor).toBeVisible();
+  await page.reload(); await expect(chat).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create file", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "example.py", exact: true }).click();
+  await expect(editor).toBeVisible();
+  await expect(editor).toHaveValue(original);
   expect(await geometry()).toEqual(wide);
   expect(mutations).toEqual([]); expect(errors).toEqual([]);
   await info.attach("bounded-layout-scope", { body: JSON.stringify({ runtime: "actual authenticated model-disabled API", settings_preserved_drafts: true, actual_splitter_limits: [320, 380], compact_did_not_replace_layout: true, mutations, native_gui: "NOT_RUN" }), contentType: "application/json" });
@@ -2058,8 +2062,10 @@ test("Studio uses one Chat for saved file context, protects drafts and keeps the
   await expect(chat.getByRole("combobox", { name: "Mode", exact: true })).toHaveValue("read_only");
   const draft = chat.getByRole("textbox", { name: "Message", exact: true });
   await draft.fill("Preserve this original draft");
-  if (!(await page.locator(".developer-file-browser > details").evaluate(node => (node as HTMLDetailsElement).open))) await page.locator(".developer-file-browser summary").click();
+  if (!(await page.locator(".developer-file-browser > details").evaluate(node => (node as HTMLDetailsElement).open))) await page.locator(".developer-file-browser > details > summary").click();
+  await page.getByText("Workspace settings · read-only", { exact: true }).click();
   await page.getByRole("button", { name: "workspace.json", exact: true }).click();
+  await expect(page.getByLabel("Code editor", { exact: true })).toHaveAttribute("readonly", "");
   await page.getByRole("button", { name: "Discuss saved file", exact: true }).click();
   await expect(page.getByText("Send or clear the current draft before changing its context.")).toBeVisible();
   await expect(draft).toHaveValue("Preserve this original draft");
@@ -2125,4 +2131,57 @@ test("Focused engineering layout puts content first and keeps setup, details and
   await page.screenshot({ path: info.outputPath("focused-engineering-source.png"), animations: "disabled" });
   await editor.fill(original);
   expect(writes).toEqual([]); expect(errors).toEqual([]);
+});
+
+test("Resize, panel switching and a keyboard save review preserve the original editor", async ({ page }, info) => {
+  await open(page);
+  await changeLanguage(page, "zh");
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().includes("/workspace/write")) writes.push(request.url());
+  });
+  await page.getByRole("button", { name: "新建文件", exact: true }).click();
+  const editor = page.getByLabel("Code editor", { exact: true });
+  await expect(editor).toBeFocused();
+  await editor.fill("print('hello')\n");
+  for (const width of [980, 640, 480, 800, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  await expect(editor).toHaveValue("print('hello')\n");
+  const dock = page.locator(".studio-dock");
+  const before = await dock.boundingBox();
+  await page.getByRole("button", { name: "所有面板", exact: true }).click();
+  const picker = page.getByRole("region", { name: "Panel library" });
+  await expect(picker).toBeVisible();
+  expect(await dock.boundingBox()).toEqual(before);
+  expect((await picker.boundingBox())!.width).toBeLessThanOrEqual(350);
+  await page.screenshot({ path: info.outputPath("studio-panel-switch.png") });
+  await picker.getByRole("textbox").fill("项目文件");
+  await picker.getByRole("button", { name: "项目文件" }).click();
+  await expect(picker).toBeHidden();
+  await expect(editor).toHaveCount(1);
+  await editor.press("Control+s");
+  await expect(page.getByRole("button", { name: "确认保存" })).toBeInViewport();
+  await expect(page.locator(".editor-review")).toContainText("+print('hello')");
+  await page.screenshot({ path: info.outputPath("studio-save-review.png") });
+  await page.getByRole("button", { name: "返回编辑" }).click();
+  await expect(editor).toHaveValue("print('hello')\n");
+  const panels = page.getByRole("button", { name: "所有面板", exact: true });
+  await panels.click();
+  await editor.click();
+  await expect(picker).toBeHidden();
+  await panels.click();
+  await picker.getByRole("textbox").fill("操作控制台");
+  await picker.getByRole("button", { name: "操作控制台" }).click();
+  const consoleView = page.getByRole("main", { name: "Operations console" });
+  await expect(consoleView.getByRole("combobox", { name: "工作区资源" })).toBeVisible();
+  await expect(consoleView.getByRole("button", { name: "刷新", exact: true })).toBeEnabled();
+  await expect(consoleView.getByRole("heading", { name: "执行与现实" })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("studio-console.png") });
+  await panels.click();
+  await picker.getByRole("textbox").fill("工作区编辑");
+  await picker.getByRole("button", { name: "工作区编辑" }).click();
+  await expect(editor).toHaveValue("print('hello')\n");
+  expect(writes).toEqual([]);
 });

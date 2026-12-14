@@ -25,3 +25,16 @@
 .developer-toolbar .developer-settings { gap:12px; }
 .developer-toolbar p { color:var(--nous-text-secondary); }
 .developer-toolbar :is(summary,select):focus-visible { outline:2px solid var(--nous-border-focus); outline-offset:2px; }
+.developer-file-browser .project-file { display:block; width:100%; padding:7px 10px; text-align:left; overflow-wrap:anywhere; font:inherit; color:var(--nous-text); background:transparent; border:none; }
+.developer-file-browser .project-file[aria-current] { background:var(--nous-surface-hover); font-weight:600; }
+.project-file small { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.project-folder summary { padding:7px 10px; overflow-wrap:anywhere; cursor:pointer; }
+.project-folder button { margin-left:8px; max-width:calc(100% - 8px); }
+.editor-start { display:grid; justify-items:center; gap:12px; padding:32px 8px; color:var(--nous-text-secondary); }
+.editor-review { padding:10px; max-height:50%; overflow:auto; flex:none; background:var(--nous-bg); overflow-wrap:anywhere; }
+.editor-review pre { white-space:pre-wrap; max-height:120px; overflow:auto; }
+.developer-editor-surface [role=tabpanel]:has(.editor-start) :is(.developer-editor-actions, textarea) { display:none !important; }
+.editor-approval { padding:8px; overflow-wrap:anywhere; }
+.editor-approval button { margin:4px 6px 0 0; }
+.editor-review summary { cursor:pointer; font-size:12px; }
+.editor-review:has(.editor-approval) { max-height:70%; }
